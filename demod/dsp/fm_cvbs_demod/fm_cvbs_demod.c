@@ -1168,21 +1168,6 @@ static int noise_stretch(const int16_t *x, int n)
     return longest;
 }
 
-/* The picture never reaches the sync tip or the back porch, noise does. A line whose blanking is clean is no torn line,
- * however hard its picture, and picture.c shows no older one in its place: a bright sky from a transmitter that
- * deviates 1.3 times as far as usual (a flight's recording, 2026-12-13), or a lamp shone into the camera, black next to
- * white beyond 100 IRE (on the bench, 2026-12-15: 40 torn lines of 40 at 1.3 times). picture.c takes a line as torn
- * from 3 after a torn one, so such a line gets CLEAN_MOST at most. */
-#define BLANK_STEP 6600         /* Q13, 2 MHz: the colour burst stays within 1.4 at twice the deviation */
-#define CLEAN_MOST 2
-static int blank_steps(const int16_t *x, int s0, int s1, int32_t sum)
-{
-    const int32_t mean = sum / (s1 - s0);
-    int k = 0;
-    for (int i = s0; i < s1; i++) k += x[i] - mean > BLANK_STEP || mean - x[i] > BLANK_STEP;
-    return k;
-}
-
 static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, float frac)
 {
     const int is_pal = (d->detected_std == CVBS_STD_PAL);
@@ -1204,14 +1189,12 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
         for (int i = avail; i < need; i++) padded[i] = line[avail - 1];
         lb = padded;
     }
+    d->line_noise[y] = (uint8_t)noise_stretch(lb, need < (int)d->nom_line_samples ? need : (int)d->nom_line_samples);
+
     /* Per-line DC clamp from this line's sync tip and back porch */
     int32_t ssum = 0, bsum = 0;
     for (int i = d->st_s0; i < d->st_s1; i++) ssum += lb[i];
     for (int i = d->bp_s0; i < d->bp_s1; i++) bsum += lb[i];
-    int noise = noise_stretch(lb, need < (int)d->nom_line_samples ? need : (int)d->nom_line_samples);
-    if (noise > CLEAN_MOST && !blank_steps(lb, d->st_s0, d->st_s1, ssum) && !blank_steps(lb, d->bp_s0, d->bp_s1, bsum))
-        noise = CLEAN_MOST;
-    d->line_noise[y] = (uint8_t)noise;
     const float sync_avg  = (float)ssum / ((float)(d->st_s1 - d->st_s0) * Q13_F);
     float blank_avg = (float)bsum / ((float)(d->bp_s1 - d->bp_s0) * Q13_F);
 
@@ -1325,10 +1308,21 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
                                                                   : (v > 2 ? v - 2 : 0);
         }
         const int accept = plausible && d->burst_vote >= BURST_VOTES;
-        if (accept) {
+        /* Only bridge from an established phase. A PAL burst pair must
+         * describe both sides of the swing before it can update the axis. */
+        if (!d->steady_color || !have_prev || d->ref_pal != is_pal || !d->hsync_locked) {
+            d->ref_lines = d->ref_age = 0;
+            d->ref_pal = is_pal;
+        }
+        const int trustworthy = accept && d->ref_prev_ok && coh >= BURST_COHERENT && (!is_pal || have_prev2);
+        d->ref_prev_ok = plausible;
+        const int hold = !trustworthy && d->ref_lines >= BURST_VOTES && d->ref_age < 3;
+        if (hold) d->ref_age++;
+        else if (!trustworthy) d->ref_lines = d->ref_age = 0;
+        if (accept || hold) {
             if (is_pal) {
                 const float par = (d->line_ctr & 1u) ? -1.0f : 1.0f;
-                if (have_prev) {
+                if (have_prev && !hold) {
                     /* BT.470: the burst's V component has the sign of the V switch,
                      * A = -|A| e^{-j s pi/4} e^{j phi0}, so Im(A * conj(-M)) has the sign s. */
                     const float t = ai * (-mr) - ar * (-mi);
@@ -1347,6 +1341,24 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
                 }
             }
 
+            if (hold) {
+                mr = d->ref_c;
+                mi = d->ref_s;
+            } else if (d->steady_color && trustworthy && d->hsync_locked) {
+                /* Anchor on an actual pair. Never feed predicted lines back
+                 * into either the phase or the automatic gain. */
+                if (!d->ref_lines || mr * d->ref_c + mi * d->ref_s <= 0) {
+                    d->ref_c = mr;
+                    d->ref_s = mi;
+                    d->ref_lines = 1;
+                } else {
+                    d->ref_c += (mr - d->ref_c) * 0.25f;
+                    d->ref_s += (mi - d->ref_s) * 0.25f;
+                    if (d->ref_lines < BURST_VOTES) d->ref_lines++;
+                }
+                d->ref_age = 0;
+            }
+
             /* e^{j phi0} = -M/|M|, back to the line frame: E = e^{j phi0} * conj(Q) */
             const float m2 = mr * mr + mi * mi;
 #if CVBS_NEON
@@ -1357,7 +1369,7 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
             const float mn = m2 > 0 ? __builtin_sqrtf(m2) : 0;
 #endif
             if (d->burst_amp_ema <= 0.0f) d->burst_amp_ema = amp;
-            else                          d->burst_amp_ema += 0.125f * (amp - d->burst_amp_ema);
+            else if (!hold)               d->burst_amp_ema += 0.125f * (amp - d->burst_amp_ema);
             const float inv_m = -1.0f / (mn + 1e-12f);
             const float pr = mr * inv_m, pi_ = mi * inv_m;
             e_c = pr * d->lo_rot_c + pi_ * d->lo_rot_s;
@@ -1372,6 +1384,12 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
             d->color_locked = 0;
         }
     }
+
+#ifndef CVBS_OUT_YUV
+    /* The comb and PAL delay line below only reuse adjacent lines within a field. */
+    if (d->skip_pixels) return;
+#endif
+    d->rendered_rows++;
 
     /* ---- Where pixel 0 sits: integer sample plus a 1/8-sample phase ---- */
     const int q8 = (int)((frac + d->geo_f0[si]) * (float)CVBS_PX_PHASES + 0.5f);
@@ -1761,7 +1779,6 @@ static int field_sync(fm_cvbs_demod_t *d, float frac)
             /* the window judges the next one: only the rest of this vertical interval is skipped, so that field
              * syncs at another phase are seen (a camera restarted) */
             d->vsync_cooldown = 12;
-            d->v_cand = 0;                  /* the camera is where it was: what came elsewhere was not its field sync */
             d->frames_completed++;
             update_fly(d);
             return 1;
@@ -2083,6 +2100,32 @@ static int process_block(fm_cvbs_demod_t *d, int n)
     return fields;
 }
 
+int fm_cvbs_process_fms8(fm_cvbs_demod_t *d, const int8_t *src, uint32_t count)
+{
+    int fields = 0;
+    /* Keep a partial group at the end of vbuf until all 16 samples arrive.
+     * USB transfers need not end on a block boundary. */
+    while (count) {
+        unsigned n = CVBS_BLOCK - d->pend_n;
+        if (n > count) n = count;
+        unsigned total = d->pend_n + n;
+        if (total >= 16) n -= total % 16;
+        int16_t *dst = d->vbuf + d->vb_len + d->pend_n;
+        for (unsigned i = 0; i < n; i++) {
+            int v = src[i];
+            dst[i] = (v * 25736 + (v < 0 ? -63 : 63)) / 127; /* pi in Q13 */
+        }
+        d->pend_n += n;
+        if (d->pend_n >= 16) {
+            fields += process_block(d, d->pend_n);
+            d->pend_n = 0;
+        }
+        src += n;
+        count -= n;
+    }
+    return fields;
+}
+
 static int process_any(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t count, uint32_t stride,
                        int dc_i, int dc_q)
 {
@@ -2256,9 +2299,10 @@ static void phase8_block(fm_cvbs_demod_t *d, const uint8_t *p, int n, const uint
     despike_q13(d, out, n, ahead);
 }
 
-int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count)
+static inline int phase8_drive(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count, cvbs_piece_t *piece)
 {
     int fields = 0;
+    if (piece) piece->first = piece->n = 0;
     /* phase impulses judge a group's last sample by the one after it: a group waits for that sample */
     const uint32_t keep = d->despike == CVBS_CLICK_IMPULSES ? 1u : 0u;
 
@@ -2269,19 +2313,46 @@ int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count
             count--;
         }
         if (d->ph_pend_n < 16 || (keep && count == 0u)) return 0;
-        phase8_block(d, d->ph_pend, 16, count ? ph : NULL, d->vbuf + d->vb_len);
+        phase8_block(d, d->ph_pend, 16, count ? ph : NULL, piece ? piece->samples : d->vbuf + d->vb_len);
         d->ph_pend_n = 0;
-        fields += process_block(d, 16);
+        if (piece) piece->first = piece->n = 16;
+        else fields += process_block(d, 16);
     }
     while (count >= 16u + keep) {
         uint32_t n = (count - keep) & ~15u;
         if (n > (uint32_t)CVBS_BLOCK) n = (uint32_t)CVBS_BLOCK;
-        phase8_block(d, ph, (int)n, count > n ? ph + n : NULL, d->vbuf + d->vb_len);
-        fields += process_block(d, (int)n);
+        phase8_block(d, ph, (int)n, count > n ? ph + n : NULL, piece ? piece->samples + piece->n : d->vbuf + d->vb_len);
+        if (piece) piece->n += (uint16_t)n;
+        else fields += process_block(d, (int)n);
         ph    += n;
         count -= n;
     }
     for (; count > 0u; count--) d->ph_pend[d->ph_pend_n++] = *ph++;
+    return fields;
+}
+
+int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count)
+{
+    return phase8_drive(d, ph, count, 0);
+}
+
+void fm_cvbs_prepare(fm_cvbs_demod_t *front, const uint8_t *ph, uint32_t count, cvbs_piece_t *piece)
+{
+    if (count > CVBS_PIECE) { piece->n = piece->pending = piece->first = 0; return; }
+    phase8_drive(front, ph, count, piece);
+    piece->pending = (uint8_t)front->ph_pend_n;
+}
+
+int fm_cvbs_finish(fm_cvbs_demod_t *d, const cvbs_piece_t *piece)
+{
+    int fields = 0;
+    for (int at = 0, n; at < piece->n; at += n) {
+        n = at == 0 && piece->first ? piece->first : piece->n - at;
+        if (n > CVBS_BLOCK) n = CVBS_BLOCK;
+        __builtin_memcpy(d->vbuf + d->vb_len, piece->samples + at, (unsigned)n * sizeof(int16_t));
+        fields += process_block(d, n);
+    }
+    d->ph_pend_n = piece->pending;
     return fields;
 }
 
@@ -2361,6 +2432,7 @@ int fm_cvbs_skip(fm_cvbs_demod_t *d, uint32_t count)
     d->lo_rot_c = 1.0f;
     d->lo_rot_s = 0.0f;
     d->burst_prev_valid = 0;
+    d->ref_lines = d->ref_age = 0;
     d->pal_prev_valid = 0;
     update_fly(d);
     return fields;
@@ -2376,12 +2448,4 @@ int fm_cvbs_process_i16_strided(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t 
 {
     if (stride_i16 < 2u) stride_i16 = 2u;
     return process_any(d, iq, count, stride_i16, sat16(dc_i), sat16(dc_q));
-}
-
-int fm_cvbs_field(const fm_cvbs_demod_t *d, int32_t *ago, float *period)
-{
-    if (!d->flywheel || !d->hsync_locked || !d->v_locked) return 0;
-    *ago = (int32_t)((float)(d->ph_pend_n + d->vb_len) - d->line_start + (float)d->cur_line * d->p_est);
-    *period = d->v_len * d->p_est;
-    return 1;
 }

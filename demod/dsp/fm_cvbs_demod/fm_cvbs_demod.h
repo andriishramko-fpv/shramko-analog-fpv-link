@@ -99,7 +99,9 @@ typedef struct {
 #else
     /* Output framebuffer (ARGB8888, 640 x active_h) */
     uint32_t fb[CVBS_OUT_W * CVBS_OUT_H_MAX];
+    int      skip_pixels;      /* track sync, levels and colour burst only between preview captures */
 #endif
+    uint32_t rendered_rows;    /* caller resets at each field boundary */
     int      out_h;            /* 240 for NTSC, 288 for PAL */
     uint8_t  line_noise[288];  /* per line drawn: its longest stretch of noise, in 64 samples (4.2 us) */
 
@@ -161,6 +163,9 @@ typedef struct {
     float    burst_prev2_c;    /* ... and the one before it: PAL's burst has the same phase in every second line */
     float    burst_prev2_s;
     int      burst_prev2_valid;
+    int      steady_color;     /* bridge brief burst dropouts after a coherent run */
+    int      ref_lines, ref_age, ref_pal, ref_prev_ok;
+    float    ref_c, ref_s;     /* colour axis in the free-running LO frame */
     float    burst_amp_ema;    /* smoothed burst amplitude for automatic color control */
     int      burst_vote;       /* lines in a row whose burst agreed with the one before (PAL: the one before that; leaky) */
     int      pal_parity;       /* saturating vote: which line parity carries +V */
@@ -245,17 +250,26 @@ int fm_cvbs_process_i16_strided(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t 
  * on one demodulator instance. */
 int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count);
 
+/* N3 recordings and G2 Pigeon carry signed FM increments, 127 per pi radians.
+ * Already demodulated. Never mix these with absolute phase or I/Q on one instance. */
+int fm_cvbs_process_fms8(fm_cvbs_demod_t *d, const int8_t *src, uint32_t count);
+
+/* Preserve block boundaries, including a leading partial group. */
+#define CVBS_PIECE 2048u
+typedef struct {
+    int16_t samples[CVBS_PIECE + 16 + 1]; /* pending group and despike lookahead */
+    uint16_t n;
+    uint8_t first, pending;
+} cvbs_piece_t;
+void fm_cvbs_prepare(fm_cvbs_demod_t *front, const uint8_t *ph, uint32_t count, cvbs_piece_t *piece);
+int fm_cvbs_finish(fm_cvbs_demod_t *d, const cvbs_piece_t *piece);
+
 /* `count` samples are missing from the stream at this point: the receiver paused, or the
  * reader fell behind and skipped ahead. The line and field timing runs on across the gap,
  * so the picture neither tears nor rolls when the samples resume; the lines that fell into
  * the gap keep what the previous field drew. For any of the entry points. Returns the
  * number of fields that ended inside the gap. */
 int fm_cvbs_skip(fm_cvbs_demod_t *d, uint32_t count);
-
-/* Where the present field is, with the flywheel locked: how many samples before the end of those given so far its line 0
- * began (the vertical blanking's, 20 lines before the first one drawn with NTSC, 23 with PAL), and from one field to the
- * next. Returns 0, and changes nothing, while that is not known. */
-int fm_cvbs_field(const fm_cvbs_demod_t *d, int32_t *ago, float *period);
 
 #ifdef __cplusplus
 }

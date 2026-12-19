@@ -1,7 +1,10 @@
 # fm_cvbs_demod — a second, independent FM-CVBS NTSC/PAL demodulator
 
-A port of LAP87/OpenDJI's `sdr/fm_cvbs_demod.c` (MIT, Copyright (c) 2026 LAP87 and contributors),
-taken from [tinkerglass-mod-analog](https://github.com/tinkerglass-org/tinkerglass-mod-analog) v0.6.0
+Carries LAP87/OpenDJI's `sdr/fm_cvbs_demod.c` (MIT, Copyright (c) 2026 LAP87 and contributors), synced
+2026-12-19 from [ArkanaDigital/TWGlass](https://github.com/ArkanaDigital/TWGlass) `mods/analog/view/fm_cvbs_demod.c`
+(pin `91248217c9ddd1c0013d4ec73a2080f622b90382`), the same OpenDJI/LAP87 kernel, previously 
+[tinkerglass-mod-analog](https://github.com/tinkerglass-org/tinkerglass-mod-analog)
+ v0.6.0
 (`view/fm_cvbs_demod.c`, `view/fm_cvbs_demod.h`). It is a complete analog-FPV receiver core in one
 self-contained C file: Sparrow2 I/Q in, a decoded NTSC or PAL field out, no device dependency.
 

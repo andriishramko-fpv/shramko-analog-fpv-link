@@ -38,12 +38,16 @@ Since v9.1 AnalG3N is GPL-3.0-or-later (yi5; files taken unmodified from OpenDJI
 re-implement ideas from AnalG3N v9.1 (commit `2365b05`, the copy we read) and v9.2.0 `sdr/fm_cvbs_demod.c`, with
 credit in the files. No AnalG3N file is copied; GPL-3.0 code may be combined with ours under AGPL-3.0 section 13.
 
-## fm_cvbs_demod: a second, independent decoder (port, 2026-12-17)
+## fm_cvbs_demod: a second, independent decoder (port 2026-12-17, synced with TWGlass 2026-12-19)
 
-[`demod/dsp/fm_cvbs_demod/`](demod/dsp/fm_cvbs_demod/README.md) ports LAP87/OpenDJI's
-`sdr/fm_cvbs_demod.c` (MIT, Copyright (c) 2026 LAP87 and contributors) from
-[tinkerglass-mod-analog](https://github.com/tinkerglass-org/tinkerglass-mod-analog) v0.6.0
-(`view/fm_cvbs_demod.c`, `view/fm_cvbs_demod.h`), carried unchanged with its original MIT SPDX + copyright header.
+[`demod/dsp/fm_cvbs_demod/`](demod/dsp/fm_cvbs_demod/README.md) carries LAP87/OpenDJI's
+`sdr/fm_cvbs_demod.c` (MIT, Copyright (c) 2026 LAP87 and contributors), synced 2026-12-19 from
+[ArkanaDigital/TWGlass](https://github.com/ArkanaDigital/TWGlass) `mods/analog/view/fm_cvbs_demod.c`
+(pin `91248217c9ddd1c0013d4ec73a2080f622b90382`), the same OpenDJI/LAP87 kernel, previously 
+[tinkerglass-mod-analog](https://github.com/tinkerglass-org/tinkerglass-mod-analog) v0.6.0,
+carried unchanged with its original MIT SPDX + copyright header. The sync adds `fm_cvbs_process_fms8`,
+the block-boundary `fm_cvbs_prepare`/`fm_cvbs_finish` and the `steady_color` burst-dropout bridge,
+and drops the unused `fm_cvbs_field`.
 This is the very file whose ideas `demod/dsp/chroma/chroma.py` and `demod/cvbs_snap/tools/despiker_trial.py`
 already re-implement (see the AnalG3N section above); the port brings the actual code in as a second
 decoder beside the `cvbs_snap` oracle — a cross-check for the demodulation path and a reference for its
