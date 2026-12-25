@@ -19,6 +19,10 @@ import sys
 import numpy as np
 
 
+class InputError(Exception):
+    """The recording can't be read, or is too short for any statistics (issue #291)."""
+
+
 def read_lanes(path, layout):
     v = np.fromfile(path, dtype="<i2")
     if layout == "single":
@@ -92,7 +96,13 @@ def probe(probe_bin, path, layout, lane, fs):
 
 
 def stats(path, layout, fs, probe_bin=None):
-    lanes, _ = read_lanes(path, layout)
+    try:
+        lanes, _ = read_lanes(path, layout)
+    except OSError as e:
+        raise InputError(e.strerror if e.strerror else str(e)) from e
+    n = min(len(z) for z in lanes)
+    if n < 2:
+        raise InputError(f"too short to hold two samples (found {n})")
     res = {"file": path, "layout": layout, "fs": fs, "samples": int(len(lanes[0])), "lanes": []}
     for li, z in enumerate(lanes):
         m = moments(z)
@@ -114,15 +124,20 @@ def main():
     ap.add_argument("--probe")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
-    r = stats(a.file, a.layout, a.fs, a.probe)
+    try:
+        r = stats(a.file, a.layout, a.fs, a.probe)
+    except InputError as e:
+        print(f"iq_stats: {a.file}: {e}", file=sys.stderr)
+        return 2
     if a.json:
         json.dump(r, sys.stdout, indent=1)
         print()
-        return
+        return 0
     for li, m in enumerate(r["lanes"]):
         print(f"{a.file} lane {li}: " + " ".join(f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}"
                                                   for k, v in m.items()))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
