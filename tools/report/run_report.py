@@ -54,6 +54,17 @@ _UNIX_HOME_PATH_RE = re.compile(
     r"/(?:home|Users)/[^/\s\"'`|;,()]+(?:/[^\s\"'`|;,()]*)*"
 )
 _TILDE_PATH_RE = re.compile(r"~[^/\s\"'`|;,()]*(?:/[^\s\"'`|;,()]*)+")
+# A path whose folder name holds a space (C:\Users\John Smith\... or /Users/john smith/...):
+# the patterns above stop at the first space, so the family name and the rest of the path
+# would stay on the page. Here each path segment is a run of words joined by single spaces
+# and segments are separated by / or \, so a word that merely follows a path without spaces
+# is not swallowed. If it is unclear where the path ends, more is hidden, not less.
+_WIN_SPACED_PATH_RE = re.compile(
+    r"[A-Za-z]:[\\/]+[^\s\\/\"'`|;,()]+(?:\s+[^\s\\/\"'`|;,()]+(?=[\\/]))*(?:[\\/][^\s\\/\"'`|;,()]+(?:\s+[^\s\\/\"'`|;,()]+(?=[\\/]))*)*"
+)
+_UNIX_SPACED_PATH_RE = re.compile(
+    r"/(?:home|Users)/[^\s/\"'`|;,()]+(?:\s+[^\s/\"'`|;,()]+(?=/))*(?:/[^\s/\"'`|;,()]+(?:\s+[^\s/\"'`|;,()]+(?=/))*)*"
+)
 
 _ADB_S_RE = re.compile(r"(\badb\s+-s\s+)(\S+)", re.IGNORECASE)
 _ADB_DEVICES_RE = re.compile(r"^([A-Za-z0-9._:-]{6,})(\s+device\b)")
@@ -107,6 +118,8 @@ def sanitize_text(text: str, folder: Optional[Path] = None) -> str:
         ):
             out = out.replace(cand, "<redacted-path>")
 
+    out = _WIN_SPACED_PATH_RE.sub("<redacted-path>", out)
+    out = _UNIX_SPACED_PATH_RE.sub("<redacted-path>", out)
     out = _WIN_DRIVE_PATH_RE.sub("<redacted-path>", out)
     out = _MSYS_USER_PATH_RE.sub("<redacted-path>", out)
     out = _UNIX_HOME_PATH_RE.sub("<redacted-path>", out)

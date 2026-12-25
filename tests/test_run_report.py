@@ -270,3 +270,27 @@ def test_cli_invocation_and_missing_folder(tmp_path: Path):
     assert missing.returncode != 0
     assert "not found" in missing.stderr
     assert "Traceback" not in missing.stderr
+
+
+def test_sanitizes_the_whole_path_when_a_folder_name_has_a_space():
+    # Windows drive path: the family name and the rest of the path must not stay.
+    out = run_report.sanitize_text(r"cannot write C:\Users\John Smith\Desktop\log\status.txt")
+    assert out == "cannot write <redacted-path>"
+    # The same with forward slashes.
+    out = run_report.sanitize_text("cannot write C:/Users/John Smith/Desktop/log/status.txt")
+    assert out == "cannot write <redacted-path>"
+    # A path in quotes: the path inside is hidden, the quotes are punctuation.
+    out = run_report.sanitize_text(r'cannot write "C:\Users\John Smith\Desktop\log\status.txt"')
+    assert out == 'cannot write "<redacted-path>"'
+    # Unix /Users and /home with a space in the user folder.
+    assert run_report.sanitize_text("note: /Users/john smith/runs/test1") == "note: <redacted-path>"
+    assert run_report.sanitize_text("/home/ivan petrov/runs/x.txt") == "<redacted-path>"
+    # Names in other alphabets.
+    out = run_report.sanitize_text(r"open C:\Users\Иван Иванов\log\status.txt")
+    assert out == "open <redacted-path>"
+
+
+def test_words_after_a_path_without_spaces_stay():
+    out = run_report.sanitize_text(
+        "copied from /home/bob_fpv/runs/test1 and C:\\Users\\bob\\runs\\x.txt done")
+    assert out == "copied from <redacted-path> and <redacted-path> done"
