@@ -28,6 +28,7 @@ publish a latency number for the real system from a synthetic clip (there is non
 """
 import argparse
 import json
+import os
 import subprocess
 import sys
 
@@ -335,11 +336,37 @@ def main(argv=None):
     v.add_argument("--events", action="store_true", help="print the per-event latencies")
     v.add_argument("--json", default=None, help="write the full result as JSON")
     a = ap.parse_args(argv)
-    roi = lambda s: tuple(int(x) for x in s.split(","))
-    res = analyze(a.file, roi(a.stim), roi(a.eye), fps=a.fps, floor_ms=a.floor_ms,
-                  search_ms=a.search_ms, n_null=a.null, share=a.share, win_ms=a.win_ms,
-                  panel_hz=a.panel_hz, stim_name=a.stim_name, eye_name=a.eye_name,
-                  show_events=a.events)
+
+    def roi(s, name):
+        parts = s.split(",")
+        if len(parts) != 4:
+            print("g2g video: --%s needs four numbers x,y,w,h, got %d (%r)"
+                  % (name, len(parts), s), file=sys.stderr)
+            sys.exit(2)
+        try:
+            return tuple(int(p) for p in parts)
+        except ValueError:
+            print("g2g video: --%s needs four whole numbers x,y,w,h, got %r"
+                  % (name, s), file=sys.stderr)
+            sys.exit(2)
+
+    stim_roi, eye_roi = roi(a.stim, "stim"), roi(a.eye, "eye")
+    if not os.path.isfile(a.file):
+        print("g2g video: no such video file: %s" % a.file, file=sys.stderr)
+        sys.exit(2)
+    try:
+        res = analyze(a.file, stim_roi, eye_roi, fps=a.fps, floor_ms=a.floor_ms,
+                      search_ms=a.search_ms, n_null=a.null, share=a.share, win_ms=a.win_ms,
+                      panel_hz=a.panel_hz, stim_name=a.stim_name, eye_name=a.eye_name,
+                      show_events=a.events)
+    except FileNotFoundError:
+        print("g2g video: ffmpeg/ffprobe was not found on PATH; install ffmpeg and retry",
+              file=sys.stderr)
+        sys.exit(2)
+    except subprocess.CalledProcessError as e:
+        print("g2g video: ffmpeg could not read %s (ffmpeg exit %d); is it a valid video file?"
+              % (a.file, e.returncode), file=sys.stderr)
+        sys.exit(2)
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump(_clean(res), f, indent=1)
