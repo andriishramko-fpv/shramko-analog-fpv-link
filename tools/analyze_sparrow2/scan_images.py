@@ -88,10 +88,14 @@ def main():
     ap.add_argument("-o", "--out", default=None)
     args = ap.parse_args()
 
-    out = open(args.out, "w", encoding="utf-8") if args.out else sys.stdout
     names = sorted(n for n in EXPECTED_SHA256
                    if os.path.isfile(os.path.join(args.image_dir, n)))
+    if not names:
+        print("no known Sparrow2 firmware images in %s" % args.image_dir, file=sys.stderr)
+        sys.exit(2)
     missing = sorted(set(EXPECTED_SHA256) - set(names))
+
+    out = open(args.out, "w", encoding="utf-8") if args.out else sys.stdout
 
     out.write("# Sparrow2 images: offline strings scan\n\n")
     out.write("Source dir: `%s`\n\n## Integrity\n\n" % args.image_dir)
