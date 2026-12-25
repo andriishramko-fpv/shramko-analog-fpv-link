@@ -103,8 +103,21 @@ def analyze_wav(path, stim_ch=0, eye_ch=1, mono_mix=False):
     w = wave.open(path, "rb")
     fs, nch, sw = w.getframerate(), w.getnchannels(), w.getsampwidth()
     raw = w.readframes(w.getnframes())
-    dt = {2: np.int16, 4: np.int32}[sw]
-    x = np.frombuffer(raw, dtype=dt).astype(np.float64).reshape(-1, nch)
+    if sw == 3:  # 24-bit: three little-endian bytes per sample, sign-extended to int32
+        b = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
+        flat = b[:, 0] | (b[:, 1] << 8) | (b[:, 2] << 16)
+        x = np.where(flat >= (1 << 23), flat - (1 << 24), flat).astype(np.float64).reshape(-1, nch)
+    elif sw in (2, 4):
+        x = np.frombuffer(raw, dtype={2: np.int16, 4: np.int32}[sw]).astype(np.float64).reshape(-1, nch)
+    else:
+        print("rig_analyze wav: %d-bit samples are not supported; re-save the recording as 16, 24 or 32 bit"
+              % (sw * 8), file=sys.stderr)
+        sys.exit(2)
+    if not mono_mix and max(stim_ch, eye_ch) >= nch:
+        print("rig_analyze wav: the recording has %d channel(s), but --stim/--eye ask for channel(s) %d and %d; "
+              "use --mono-mix for a one-mic recording or record both sensors on two channels"
+              % (nch, stim_ch, eye_ch), file=sys.stderr)
+        sys.exit(2)
     if mono_mix:
         m = x[:, 0]
         stim, eye = np.minimum(m - np.median(m), 0) * -1, np.maximum(m - np.median(m), 0)
