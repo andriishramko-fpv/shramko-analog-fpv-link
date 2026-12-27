@@ -350,16 +350,26 @@ cmd_setup() {
        [ -f "$MODEM_DIR/za530_lite/cp.img" ]; then
         MODEM_SET="$MODEM_DIR/za530_lite"
     fi
+    # The calibration must come from the same image set as the firmware: mixing in /cali
+    # from another set made the CP hook loop on USB reads (e0xe0000005; TWGlass 069c83cd).
+    # A file the set does not carry keeps the device's /cali, as the v0.4 za530_pro flow
+    # did with rf_nvram.bin.
+    CAL_INFO="/cali/sdr/nvram/share_info.bin"
+    CAL_CP="/cali/sdr/nvram/cp_nvram.bin"
+    CAL_RF="/cali/sdr/nvram/rf_nvram.bin"
+    [ -f "$MODEM_SET/share_info.bin" ] && CAL_INFO="$MODEM_SET/share_info.bin"
+    [ -f "$MODEM_SET/cp_nvram.bin" ] && CAL_CP="$MODEM_SET/cp_nvram.bin"
+    [ -f "$MODEM_SET/rf_nvram.bin" ] && CAL_RF="$MODEM_SET/rf_nvram.bin"
     log_msg "modem_set=$MODEM_SET"
     stage_idx=0
     for spec in \
         "modem-pub_key:$MODEM_DIR/bootarea.img" \
         "modem-sparrow-scp:$MODEM_SET/scp.img" \
-        "modem-sparrow-info:/cali/sdr/nvram/share_info.bin" \
+        "modem-sparrow-info:$CAL_INFO" \
         "modem-sparrow-amt:/cali/sdr/nvram/amt.bin" \
         "modem-sparrow-pwr:$MODEM_SET/pwr.bin" \
-        "modem-sparrow-cpnvram:/cali/sdr/nvram/cp_nvram.bin" \
-        "modem-sparrow-rfnvram:/cali/sdr/nvram/rf_nvram.bin" \
+        "modem-sparrow-cpnvram:$CAL_CP" \
+        "modem-sparrow-rfnvram:$CAL_RF" \
         "modem-sparrow-ipc:$MODEM_SET/ipc.bin" \
         "modem-sparrow-dsp:$MODEM_SET/dsp.img" \
         "modem-sparrow-l1c:$MODEM_SET/l1c.img" \
