@@ -10,10 +10,13 @@ upstream, the same pin, the same vendoring rules.
 
 `sdr_shm3.h` is carried **unmodified** from
 [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display), upstream path
-`device/analog-sdr/sdr/`, pinned to commit
-`9f0dbc8d40cf2d6b014cec1abb5e5cdb2772b167` (OpenN3Display dev HEAD, 2026-12-22; GPL-3.0-or-later, Copyright (c) 2026 nitinbngowda)
-— repinned from the series pin `2fa8927f` to dev HEAD so the prior-art matches current upstream (the only upstream change since is a documentation comment on the `ts_us` latency semantics; the ABI layout is unchanged). The file was verified
-byte-identical to the pinned commit (`git hash-object` = the API blob sha `e4bc5226…`).
+`device/analog-sdr/sdr/`, pinned to tag **`v0.7.0`**, commit
+`b5589e73089f2b954ca37b533dcc6fd0d6b8018e` (GPL-3.0-or-later, Copyright (c) 2026 nitinbngowda).
+The base port used the series pin `2fa8927f`, then dev HEAD `9f0dbc8d` (2026-12-22); this
+refresh moves it to v0.7.0, which adds `SHM3_FLAG_TAIL` (bit 21: the rows of the field's last
+strip are published as they are drawn — the Low Latency Mode flag); the ABI layout is unchanged.
+The file was verified byte-identical to the v0.7.0 blob (`git hash-object` = the API blob sha
+`4bda1704…`).
 
 ## What it is
 

@@ -3,20 +3,24 @@
 This directory carries one vendored kernel from the N3 analog ecosystem, the next in the
 `s2_dcf` (#229) / `n3_agc_step` (#231) / `n3_path_align` (#232) / `n3_gain_map` (#233) /
 `s2_rate` (#234) / `dvr_mjpeg` (#235) / `n3_freeze` (#236) series: the same upstream, the same
-vendoring rules. This kernel is refreshed past the series pin to v0.6.3 — see below.
+vendoring rules. This kernel is refreshed past the series pin to v0.7.0 — see below.
 
 ## What is vendored
 
 `n3_rt_budget.h` and `test_n3_rt_budget.c` are carried **unmodified** from
 [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display), upstream path
-`device/analog-sdr/sdr/`, pinned to tag **`v0.6.3`**, commit
-`9d6d3bab559fba1118f607877ee56fcafb686256` (GPL-3.0-or-later, Copyright (c) 2026 nitinbngowda).
-The base port used the series pin `2fa8927fb0a380cc01d7dbeba7575f1363d5bc63`; this refresh moves
-the kernel to v0.6.3, which adds the dedicated I/Q-thread bucket (`N3_RT_IQ_DRAIN_PCT` 75 /
-`N3_RT_IQ_FULL_US` 120000 — the FM_FLG_IQ_OUT thread runs the IF filter and FM detector for QUAD
-10 MHz at 30.72 MB/s and can sit above 65 % for over a second) and the per-instance `full` /
-`drain_pct` fields the test now exercises. Both files were verified byte-identical to the v0.6.3
-blobs (`git hash-object` = the API blob sha `24fd0452…` / `3da2bd0e…`).
+`device/analog-sdr/sdr/`, pinned to tag **`v0.7.0`**, commit
+`b5589e73089f2b954ca37b533dcc6fd0d6b8018e` (GPL-3.0-or-later, Copyright (c) 2026 nitinbngowda).
+The base port used the series pin `2fa8927fb0a380cc01d7dbeba7575f1363d5bc63`; v0.6.3 added the
+dedicated I/Q-thread bucket (`N3_RT_IQ_DRAIN_PCT` 75 / `N3_RT_IQ_FULL_US` 120000 — the
+FM_FLG_IQ_OUT thread runs the IF filter and FM detector for QUAD 10 MHz at 30.72 MB/s and can
+sit above 65 % for over a second) and the per-instance `full` / `drain_pct` fields; this refresh
+moves the kernel to v0.7.0, which gives the decode thread the same numbers
+(`N3_RT_DEC_DRAIN_PCT` 75 / `N3_RT_DEC_FULL_US` 120000, the `N3_RT_IDS` enum and the per-instance
+`id` field — the decode thread does its third of the rows plus everything between the parallel
+stages and the deinterlacer, ~66 % at 59.94 fields/s, and at 65 % its bucket took 5 to 10 s to
+empty: the slow stretches of DUAL). Both files were verified byte-identical to the v0.7.0 blobs
+(`git hash-object` = the API blob sha `d4e7c202…` / `3b57a557…`).
 
 ## What it is
 
@@ -30,7 +34,9 @@ CPU in any one second is 650 + 200 + one check interval — under 900 ms. A norm
 about 400 ms/s and never gets near it. v0.6.3 gives the I/Q thread (FM_FLG_IQ_OUT — the IF filter
 and FM detector for QUAD 10 MHz at 30.72 MB/s) its own smaller bucket: it drains at 75 % with a
 120 ms full size, because its startup load can sit above 65 % for over a second (750 + 120 + one
-check interval is still under 900 ms).
+check interval is still under 900 ms). v0.7.0 gives the decode thread the same bucket: it does
+its third of the rows plus everything between the parallel stages and the deinterlacer — about
+11 ms a field, 66 % at 59.94 fields/s — and without it the bucket took 5 to 10 s to empty.
 
 ## Why this repo carries it
 

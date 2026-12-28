@@ -22,15 +22,23 @@ the fastest but coarsest.
 
 `n3_agc_step.h` and `test_n3_agc_step.c` are carried **unmodified** from
 [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display), upstream path
-`device/analog-sdr/sdr/`, pinned to commit
-`2fa8927fb0a380cc01d7dbeba7575f1363d5bc63` (GPL-3.0-or-later, Copyright (c) 2026 nitinbngowda)
-— the same pin as the `s2_dcf` vendoring (#229). Both files were verified byte-identical to
-the pinned commit (`git hash-object` = the API blob sha `fd09571…` / `aa16d21…`).
+`device/analog-sdr/sdr/`, pinned to tag **`v0.7.0`**, commit
+`b5589e73089f2b954ca37b533dcc6fd0d6b8018e` (GPL-3.0-or-later, Copyright (c) 2026 nitinbngowda).
+The base port used the series pin `2fa8927fb0a380cc01d7dbeba7575f1363d5bc63` (the same pin as
+the `s2_dcf` vendoring, #229); this refresh moves the kernel to v0.7.0, which adds the
+`N3_AGC_PK_HOT` overload rule (850 or more is an overload whatever the decoder says — the locked
+rule then takes 2.8 s a notch), the int8 QUAD gain-up limit (`N3_AGC_UP_INT8` 150 below index 12,
+the measured-gain-table notch of 6.0 dB with `ODJI_CAP_GAIN_V2`) and the dim-picture rule
+(`N3_AGC_DIM_INT8` 50 / `N3_AGC_DIM_CNT` 8: a locked int8 picture under 3 codes skips the 2.5 s
+wait on the way up). Both files were verified byte-identical to the v0.7.0 blobs
+(`git hash-object` = the API blob sha `2c4de3f…` / `9d0dc2f…`).
 
 `n3_agc_step.h` is one decision of the RFIC gain loop per stream epoch: it takes the mean
 |IQ| the radio reports (`pk`), the gain index in force (0..13, 12 = stock) and whether the
 picture is locked, and returns the index to use. Locked, it moves one notch at a time, no
-more often than every 2.5 s and only after 4 high or 5..8 low epochs. Unlocked, an
+more often than every 2.5 s and only after 4 high or 5..8 low epochs — with one v0.7.0
+exception: a level of `N3_AGC_PK_HOT` (850) or more is an overload whatever the decoder says,
+so the quick rule switches on even when locked (two epochs in a row are still needed). Unlocked, an
 overloaded front end is what keeps the sync from being found, so stepping down skips the
 cooldown and needs 2 high epochs; a level measured one epoch behind a step is not counted
 (the `stale` handling). OpenN3Display runs it in the N3 radio hook (`s2_ap_hook.c`) and the
@@ -65,7 +73,7 @@ what lifts `rho` into the documented overloaded range. The calibration is printe
 `rho_q16` 57151 (0.872) overloaded — inside the documented 0.33–0.90 — and 51 (0.001) clean,
 under `agc.c`'s 0.10 step-down threshold.
 
-## The comparison, recorded (19.12.2026, zig cc, both tests exit 0)
+## The comparison, recorded (19.12.2026, zig cc, both tests exit 0; re-run 28.12 after the v0.7.0 repin — identical numbers)
 
 | controller | first step | index/d at 2 s | at 5 s | at 8 s | down/up events, reversals |
 |---|---|---|---|---|---|

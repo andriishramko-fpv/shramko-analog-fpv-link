@@ -7,11 +7,15 @@ and 2), all SCHED_FIFO 30 on the cores of the decode CPU mask. It is the remaini
 piece of the 2026-12-22 eco-scan find after the IQ-demod fast path landed in #273.
 
 The header is carried **unmodified** from [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display),
-upstream path `device/analog-sdr/sdr/`, pinned to commit
-`83bb371436c2c11da7c07a311bc706e5b3804529` (branch `feat/analog-latency-cpu-opt`, 2026-12-22,
-GPL-3.0-or-later) and ported here under AGPL-3.0 section 13 (the SPDX header is kept). It was
-verified byte-identical to the pinned commit (`git hash-object` = the API blob sha
-`d14c344222cbebd6c2611508e820de71cbddbf14`). See [`THIRD_PARTY.md`](../../../THIRD_PARTY.md).
+upstream path `device/analog-sdr/sdr/`, pinned to tag **`v0.7.0`**, commit
+`b5589e73089f2b954ca37b533dcc6fd0d6b8018e` (GPL-3.0-or-later) and ported here under AGPL-3.0
+section 13 (the SPDX header is kept). The base port used `83bb371436c2c11da7c07a311bc706e5b3804529`
+(branch `feat/analog-latency-cpu-opt`, 2026-12-22); this refresh moves it to v0.7.0, which adds
+`N3_PARFOR_BATCH` (4 — at least six batches per shared job, no extra wakeups) and
+`n3_parfor_caller_max()` (the caller takes at most a third of the rows: it also runs the serial
+parts and the deinterlacer, so a larger share puts it over its real-time budget). It was
+verified byte-identical to the v0.7.0 blob (`git hash-object` = the API blob sha
+`4cad08da9e313abe9cf11994c4d1b10ad47d383a`). See [`THIRD_PARTY.md`](../../../THIRD_PARTY.md).
 
 ## Why this port — the latency finding
 
@@ -25,7 +29,9 @@ The plan is what keeps the parfor decode off the critical path on the N3's in-or
   (the futex wake costs more than it saves); from there on every core of the mask gets a
   slice, ≥ 8 rows each. Until v0.6.3 two helpers needed ≥ 45 rows, so the 30-row strips of an
   8-strip NTSC field ran on two threads (ANALOG_RESEARCH §40.2); from 24 rows the 30- and
-  36-row strips of an 8-strip field use all three.
+  36-row strips of an 8-strip field use all three. v0.7.0: with coherent QUAD and three cores
+  the workers claim small batches (`N3_PARFOR_BATCH` 4) as they finish and the caller takes at
+  most a third of the rows (`n3_parfor_caller_max`); otherwise each still gets a fixed slice.
 - **No pixel changes.** The decoder gives the same bytes for any split
   (`sdr/cvbs/test_cvbs_quality.c`, `parfor_reversed` / `parfor_tiny`), so none of this changes
   a pixel — it is purely a scheduling decision.
@@ -64,7 +70,8 @@ against the documented reference:
 ## Scope
 
 - Vendor port of OpenN3Display `83bb3714` (`feat/analog-latency-cpu-opt`, 2026-12-22 eco-scan
-  find); the header is unmodified, the test is our host mirror of the upstream Python test.
+  find), repinned to v0.7.0 `b5589e73` (28.12); the header is unmodified, the test is our host
+  mirror of the upstream Python test.
   Prior art: [`docs/prior-art/n3-parfor-plan-2026-12-22.md`](../../../docs/prior-art/n3-parfor-plan-2026-12-22.md).
 - Nothing here is wired into the live pipeline yet — it lands in `demod/dsp/` ahead of the N3
   bring-up that consumes it, the same state as the other vendored kernels and #273.
