@@ -3,9 +3,18 @@
 import struct, sys
 
 def main(path):
-    b = open(path, 'rb').read()
+    try:
+        with open(path, 'rb') as f:
+            b = f.read()
+    except OSError as e:
+        raise SystemExit('%s: %s' % (path, e.strerror or e))
+    if len(b) < 4 or b[:4] != b'\xd0\x0d\xfe\xed':
+        raise SystemExit('%s: not a device tree file (the first four bytes are not d0 0d fe ed)' % path)
+    if len(b) < 40:
+        raise SystemExit('%s: cut short - a device tree header needs 40 bytes, the file has %d' % (path, len(b)))
     magic, total, off_struct, off_strings, off_rsv, ver, lcv, cpu, sz_str, sz_struct = struct.unpack_from('>10I', b, 0)
-    assert magic == 0xd00dfeed, hex(magic)
+    if total != len(b):
+        raise SystemExit('%s: size mismatch - the header says %d bytes, the file has %d' % (path, total, len(b)))
     p = off_struct
     depth = 0
     out = []
@@ -46,4 +55,6 @@ def fmt(v):
     return ' = [' + v[:64].hex(' ') + (' ...(%d bytes)' % len(v) if len(v) > 64 else '') + ']'
 
 if __name__ == '__main__':
+    if len(sys.argv) < 2:
+        raise SystemExit('usage: fdt.py file.dtb')
     main(sys.argv[1])
