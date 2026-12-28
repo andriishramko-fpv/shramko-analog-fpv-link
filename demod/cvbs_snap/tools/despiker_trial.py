@@ -103,10 +103,15 @@ def inject_clicks(bb, rate_per_1000, rng, amp):
 def main():
     rec = sys.argv[1] if len(sys.argv) > 1 else os.path.join(_REPO, "demod", "data", "s8_1.iq")
     if not os.path.exists(rec):
-        print(f"recording not found: {rec}")
+        print(f"recording not found: {rec}", file=sys.stderr)
         return 2
     I, Q = load_single_iq(rec)
     n_in = min(len(I), len(Q))
+    if n_in < 1000:
+        # A trial table computed from a handful of samples is noise dressed up as a result; say why
+        # and stop, rather than print numbers that look real and mean nothing (or crash on empty).
+        print(f"{rec}: {n_in} samples, need at least 1000 for a meaningful trial", file=sys.stderr)
+        return 2
     n = n_in - 1
     # DC removal exactly as the reference decoder does per lane (float sum / n_in).
     dc_i = np.float32(int(I[:n_in].sum(dtype=np.int64))) / np.float32(n_in)
@@ -119,8 +124,9 @@ def main():
     gate = 1.45
     clean_despiked = despike_3tap_median(bb, gate)
     clean_loss = int(np.count_nonzero(clean_despiked != bb))
+    clean_ok = clean_loss == 0
     print(f"clean-capture check: despiker(gate={gate}) modified {clean_loss} of {len(bb)} samples "
-          f"({'PASS: no loss' if clean_loss == 0 else 'FAIL: loss on clean'})")
+          f"({'PASS: no loss' if clean_ok else 'FAIL: loss on clean'})")
 
     rng = np.random.default_rng(1234)
     # Click amplitude: real FM clicks are large baseband impulses (our clamp fires at |d| > 2.6,
@@ -142,7 +148,9 @@ def main():
               f"{gain_clicked:>+22.2f} | {gain_hold:>+8.2f}")
     print("\nVerdict target (ECOSYSTEM-VERDICT.md): despiker >= +1 dB PSNR at 1-20 clicks/1000, "
           "no loss on clean captures.")
-    return 0
+    # The trial ran, but its own clean-capture check failed: the table is still printed (it is the
+    # evidence), yet the run must not look like a pass, so exit 1.
+    return 0 if clean_ok else 1
 
 
 def _disc_single_stack(I, Q, n):
