@@ -224,6 +224,45 @@ def test_plain_words_are_not_masked():
     assert m.text("RNDIS Communications Control") == "RNDIS Communications Control"
 
 
+@pytest.mark.parametrize("unit", ["12345678", "abcdefgh", "A1B2C3D4"])
+def test_unit_number_after_e3t_is_masked_whatever_it_is_made_of(unit):
+    # Issue #326: digits only, letters only, or eight characters - all must be hidden.
+    m = ir.Masker()
+    m.add_embedded(f"e3t-{unit}")
+    masked = m.text(f"e3t-{unit}")
+    assert unit not in masked
+    assert masked == f"e3t-<unit-id masked, {len(unit)} chars>"
+
+
+def test_timeout_warn_names_the_file_not_the_folder(monkeypatch, capsys):
+    # Issue #326: the warn must never repeat the full path - it often holds the person's name.
+    fake_adb = os.path.join("C:", "Users", "John Smith", "platform-tools", "adb.exe")
+
+    def slow(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 60)
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    assert ir.run_host([fake_adb, "devices", "-l"]) == ""
+    out = capsys.readouterr().out
+    assert "adb.exe" in out and "no answer in 60 s" in out
+    assert "John Smith" not in out
+    assert os.path.dirname(fake_adb) not in out
+
+
+def test_program_that_cannot_start_warn_names_the_file_not_the_folder(monkeypatch, capsys):
+    fake_adb = os.path.join("C:", "Users", "John Smith", "platform-tools", "adb.exe")
+
+    def denied(argv, **kw):
+        raise PermissionError(13, "Permission denied", argv[0])
+
+    monkeypatch.setattr(subprocess, "run", denied)
+    assert ir.run_host([fake_adb, "devices", "-l"]) == ""
+    out = capsys.readouterr().out
+    assert "adb.exe" in out and "Permission denied" in out
+    assert "John Smith" not in out
+    assert os.path.dirname(fake_adb) not in out
+
+
 def test_no_dji_device(no_subprocess, tmp_path):
     fx = _fixture_copy(tmp_path)
     _edit_sysfs(fx, lambda t: t.pop("1-2"))

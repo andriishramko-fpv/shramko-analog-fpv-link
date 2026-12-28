@@ -146,10 +146,19 @@ def _host_guard(argv: list[str]) -> None:
 
 def run_host(argv: list[str], timeout: int = 60) -> str:
     _host_guard(argv)
+    # The file name and a plain reason only: the exception text would repeat the full
+    # path of the program, and that path often holds the person's name (issue #326).
+    name = os.path.basename(argv[0])
     try:
         res = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f"[warn] {os.path.basename(argv[0])}: {exc}")
+    except subprocess.TimeoutExpired:
+        print(f"[warn] {name}: no answer in {timeout} s")
+        return ""
+    except PermissionError:
+        print(f"[warn] {name}: Permission denied")
+        return ""
+    except OSError:
+        print(f"[warn] {name}: not found or not runnable")
         return ""
     return res.stdout or ""
 
@@ -161,9 +170,9 @@ class Masker:
     def __init__(self) -> None:
         self._map: dict[str, str] = {}
 
-    def add(self, raw: str | None, kind: str = "serial") -> None:
+    def add(self, raw: str | None, kind: str = "serial", min_len: int = 4) -> None:
         raw = (raw or "").strip()
-        if len(raw) >= 4 and raw not in self._map:
+        if len(raw) >= min_len and raw not in self._map:
             self._map[raw] = f"<{kind} masked, {len(raw)} chars>"
 
     def text(self, s: str) -> str:
@@ -173,10 +182,15 @@ class Masker:
 
     def add_embedded(self, text: str | None) -> None:
         """Unit ids hidden inside name strings (a real Integra reports its USB product as 'e3t-<unit id>'):
-        any run of 10+ letters/digits that mixes both is treated as an identifier and masked."""
-        for tok in UNIT_ID_RE.findall(text or ""):
+        everything that stands after 'e3t-' is the unit number and is masked whatever it is made of
+        (digits only, letters only, or short); any other run of 10+ letters/digits that mixes both is
+        still treated as an identifier (issue #326)."""
+        text = text or ""
+        for tok in UNIT_ID_RE.findall(text):
             if re.search(r"\d", tok) and re.search(r"[A-Za-z]", tok):
                 self.add(tok, "unit-id")
+        for tok in re.findall(r"e3t-([0-9A-Za-z]+)", text):
+            self.add(tok, "unit-id", min_len=1)
 
     def obj(self, o):
         if isinstance(o, str):
