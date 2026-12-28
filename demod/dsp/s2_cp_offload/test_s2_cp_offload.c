@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* Host test for the vendored s2_cp_offload.h (OpenN3Display, pin v0.6.3 = 9d6d3bab).
+/* Host test for the vendored s2_cp_offload.h (OpenN3Display, pin v0.7.0 = b5589e73).
  *
  * The header is a lock-free shared ABI between the Sparrow2 AP (bank 0x00) and the
  * Sparrow2 CP (bank 0x20, 624 MHz Cortex-M7). It carries no function bodies, so this test
@@ -39,15 +39,17 @@ static void test_abi_constants(void)
     /* The job opcodes, in the order the header lists them. */
     CHECK(CP_OP_NOP == 0u && CP_OP_BENCH == 1u && CP_OP_DEMOD_15M == 2u &&
           CP_OP_DEMOD_7M_BW == 3u && CP_OP_RESET_STATE == 4u && CP_OP_DEMOD_30M == 5u, "job opcodes");
-    CHECK(CP_CAPS_WORD == 7u && CP_CAPS_30M == 0x4d303343u, "capability word 'C30M'");
+    CHECK(CP_CAPS_WORD == 7u && CP_CAPS_30M == 0x51303343u, "capability word 'C30Q'");
 
-    /* The v0.6.3 QUAD / coherent-I/Q opcodes and capability words (the ABI the n3_mrc4_iq
-     * kernel #273 vendors is invoked through): op 6 QUAD i8x4 differential MRC, op 8 coherent
-     * 4-ant MRC -> 15.36 MSPS int8 I/Q, op 9 1-ant 30.72 MSPS pair-averaged I/Q (op 9's old
-     * name CP_OP_MRC4_IQ_30M is an alias); caps2 'QUAD', caps3 'CIQ2'. */
-    CHECK(CP_OP_DEMOD_QUAD == 6u && CP_OP_DEMOD_30M_QUAD == 7u &&
-          CP_OP_MRC4_IQ_15M == 8u && CP_OP_IQ_30M_PAIR == 9u, "v0.6.3 job opcodes");
-    CHECK(CP_OP_MRC4_IQ_30M == CP_OP_IQ_30M_PAIR, "the old op-9 name is an alias");
+    /* The v0.7.0 20 MHz ABI: op 5 (lag-2 discriminator) and the old op 7 are gone -- 20 MHz is
+     * I/Q only, ops 9 and 10 -- and CP_OP_MRC4_IQ_30M is now its own op 10 (2 or 4 live chains
+     * through the coherent MRC of n3_mrc4_pi.h), no longer an alias of op 9. */
+#ifdef CP_OP_DEMOD_30M_QUAD
+    #error "op 7 must be gone in the v0.7.0 ABI"
+#endif
+    CHECK(CP_OP_DEMOD_QUAD == 6u &&
+          CP_OP_MRC4_IQ_15M == 8u && CP_OP_IQ_30M_PAIR == 9u, "v0.7.0 job opcodes");
+    CHECK(CP_OP_MRC4_IQ_30M == 10u, "the coherent 20 MHz MRC is its own op 10");
     CHECK(CP_CAPS2_WORD == 6u && CP_CAPS_QUAD == 0x44415551u, "capability word 'QUAD'");
     CHECK(CP_CAPS3_WORD == 5u && CP_CAPS_IQ_MRC == 0x32514943u, "capability word 'CIQ2'");
 
@@ -58,6 +60,9 @@ static void test_abi_constants(void)
     CHECK(ODJI_CAP_BW5 == (1u << 0) && ODJI_CAP_DCFIT == (1u << 1) && ODJI_CAP_GAIN_V2 == (1u << 2), "capability bits");
     CHECK(ODJI_CAP_BW5_V2 == (1u << 3) && ODJI_CAP_PA_PREARM == (1u << 4) && ODJI_CAP_QUAD == (1u << 5) &&
           ODJI_CAP_IQ_MRC == (1u << 6) && ODJI_CAP_IQ_PAIR == (1u << 7), "v0.6.3 capability bits");
+    /* The v0.7.0 bits: coherent 2 or 4-antenna MRC at 20 MHz (op 10) and the chain-drop
+     * request bits (FM flag bits 20 to 23, s2_quad_pi.h). */
+    CHECK(ODJI_CAP_MRC4_30M == (1u << 8) && ODJI_CAP_CHAIN_DROP == (1u << 9), "v0.7.0 capability bits");
 
     /* The CMD_TUNE_5G a1 flags the host sends only to a hook that reported its cap. */
     CHECK(ODJI_TUNE_PA_PREARM == (1u << 0) && ODJI_TUNE_QUAD4R == (1u << 1), "tune a1 flags");
@@ -98,10 +103,10 @@ static void test_handshake(void)
     /* Nothing is armed: the CP must not see a job. */
     CHECK(cb.magic != CP_CTRL_MAGIC, "an un-armed block looks armed");
 
-    /* The AP arms a 30.72 MSPS lag-2 job: dual-ant MRC, cold-seeded DC. */
+    /* The AP arms a 30.72 MSPS coherent-MRC job (op 10, the v0.7.0 20 MHz I/Q op): cold-seeded DC. */
     cb.magic    = CP_CTRL_MAGIC;
     cb.req_seq  = 1u;
-    cb.op       = CP_OP_DEMOD_30M;
+    cb.op       = CP_OP_MRC4_IQ_30M;
     cb.flags    = CP_FLG_DUAL_MRC | CP_FLG_SEED_DC;
     cb.src_addr = 0x73280000u;             /* the I/Q DMA ring */
     cb.dst_addr = 0x73190000u;             /* the g_fm_field slot */
@@ -110,7 +115,7 @@ static void test_handshake(void)
 
     /* The CP sees the armed block and reads the job it was given. */
     CHECK(cb.magic == CP_CTRL_MAGIC, "the CP does not see the arm");
-    CHECK(cb.op == CP_OP_DEMOD_30M, "the CP reads the wrong op");
+    CHECK(cb.op == CP_OP_MRC4_IQ_30M, "the CP reads the wrong op");
     CHECK((cb.flags & CP_FLG_DUAL_MRC) && (cb.flags & CP_FLG_SEED_DC), "the CP reads the wrong flags");
     CHECK(cb.src_addr == 0x73280000u && cb.dst_addr == 0x73190000u && cb.n_samps == 8192u, "the CP reads the wrong job");
 

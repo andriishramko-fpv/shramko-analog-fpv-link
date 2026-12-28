@@ -4,7 +4,7 @@ This directory carries one vendored header from the N3 analog ecosystem, the nex
 `s2_dcf` (#229) / `n3_agc_step` (#231) / `n3_path_align` (#232) / `n3_gain_map` (#233) /
 `s2_rate` (#234) / `dvr_mjpeg` (#235) / `n3_freeze` (#236) / `n3_rt_budget` (#237) /
 `n3_scan_slot` (#238) / `n3_log_ring` (#239) series: the same upstream, the same
-vendoring rules. This header is refreshed past the series pin to OpenN3Display dev HEAD — see below. It is the
+vendoring rules. This header is refreshed past the series pin to OpenN3Display v0.7.0 — see below. It is the
 largest of the series' remaining pieces — and the one that ties the others together.
 
 ## What is vendored
@@ -12,14 +12,17 @@ largest of the series' remaining pieces — and the one that ties the others tog
 `s2_cp_offload.h` is carried **unmodified** from
 [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display), upstream path
 `device/analog-sdr/sdr/`, pinned to commit
-`9f0dbc8d40cf2d6b014cec1abb5e5cdb2772b167` (OpenN3Display dev HEAD, 2026-12-22; GPL-3.0-or-later, Copyright (c) 2026 nitinbngowda).
-The base port used the series pin `2fa8927fb0a380cc01d7dbeba7575f1363d5bc63`, then tag v0.6.3 (`9d6d3bab`); this repin moves
-the ABI header to dev HEAD so the prior-art matches current upstream (the only change past v0.6.3 is two QUAD-opcode comments; the ABI values are unchanged). v0.6.3 added the opcodes and capability words the QUAD / coherent-I/Q
-work runs through — `CP_OP_DEMOD_QUAD` (6), `CP_OP_MRC4_IQ_15M` (8), `CP_OP_IQ_30M_PAIR` (9),
-the caps2 `QUAD` / caps3 `CIQ2` feature words, the `ODJI_CAP_BW5_V2` / `PA_PREARM` / `QUAD` /
-`IQ_MRC` / `IQ_PAIR` bits, the `ODJI_TUNE_*` a1 flags and `CP_FLG_QUAD_MRC`. This is the ABI the
-`n3_mrc4_iq` kernel (#273) is invoked through. The file was verified byte-identical to the dev HEAD
-blob (`git hash-object` = the API blob sha `a72662c2…`).
+`b5589e73089f2b954ca37b533dcc6fd0d6b8018e` (OpenN3Display v0.7.0, 2026-12-28; GPL-3.0-or-later, Copyright (c) 2026 nitinbngowda).
+The base port used the series pin `2fa8927fb0a380cc01d7dbeba7575f1363d5bc63`, then tag v0.6.3 (`9d6d3bab`), then dev HEAD
+(`9f0dbc8d`); this repin moves the ABI header to v0.7.0, whose 20 MHz ABI the `n3_mrc4_pi` fading-tracking
+weights (`demod/dsp/n3_mrc4_pi/`) run through: op 5 (the lag-2 discriminator) and the old op 7 are gone —
+20 MHz is I/Q only, ops 9 and 10 — `CP_OP_MRC4_IQ_30M` is now its own op 10 (2 or 4 live chains through
+the coherent MRC), the caps word is `C30Q` (`0x51303343`; hooks up to v0.6.2 say `C30M`, `0x4d303343`),
+and the new capability bits `ODJI_CAP_MRC4_30M` (bit 8) and `ODJI_CAP_CHAIN_DROP` (bit 9) join the v0.6.3
+set (`CP_OP_DEMOD_QUAD` (6), `CP_OP_MRC4_IQ_15M` (8), `CP_OP_IQ_30M_PAIR` (9), the caps2 `QUAD` /
+caps3 `CIQ2` feature words, the `ODJI_CAP_BW5_V2` / `PA_PREARM` / `QUAD` / `IQ_MRC` / `IQ_PAIR` bits,
+the `ODJI_TUNE_*` a1 flags and `CP_FLG_QUAD_MRC`). The file was verified byte-identical to the v0.7.0
+blob (`git hash-object` = `285b51d5…`).
 
 ## What it is
 
@@ -32,16 +35,16 @@ both the AP and the CP, so there is zero stale cache between them.
 
 The header defines the job opcodes the AP hands the CP — `CP_OP_DEMOD_15M` (full 15.36 MSPS
 [1,1]/2 IF + 360-MRC + 42.3 dB LUT + click blank), `CP_OP_DEMOD_7M_BW` (7.68 MSPS 2:1
-anti-aliased B/W 360-MRC + click blank), `CP_OP_DEMOD_30M` (30.72 MSPS one-antenna ring, **lag-2
-discriminator to 15.36 MSPS**) and `CP_OP_RESET_STATE` — together with the capability bits the
+anti-aliased B/W 360-MRC + click blank) and `CP_OP_RESET_STATE` — together with the capability bits the
 CP reports (`ODJI_CAP_BW5`, `ODJI_CAP_DCFIT`, `ODJI_CAP_GAIN_V2`) and the job flags
 (`CP_FLG_DUAL_MRC`, `CP_FLG_DUP2`, `CP_FLG_IF_FILTER`, `CP_FLG_CLICK_BLANK`, `CP_FLG_SEED_DC`).
-v0.6.3 extends the same ABI with the QUAD / coherent-I/Q work: `CP_OP_DEMOD_QUAD` (6, 4-antenna
+Since v0.7.0 the 20 MHz ops are I/Q only: `CP_OP_DEMOD_30M` (5, the lag-2 discriminator) and the
+old op 7 are gone. The QUAD / coherent-I/Q work runs through `CP_OP_DEMOD_QUAD` (6, 4-antenna
 i8x4 differential MRC), `CP_OP_MRC4_IQ_15M` (8, coherent 4-ant MRC → 15.36 MSPS int8 I/Q — the
-kernel #273 vendors), `CP_OP_IQ_30M_PAIR` (9, one-antenna 30.72 MSPS pair-averaged I/Q), the
-caps2 `QUAD` / caps3 `CIQ2` feature words, the `ODJI_CAP_BW5_V2` / `PA_PREARM` / `QUAD` /
-`IQ_MRC` / `IQ_PAIR` bits, the `ODJI_TUNE_PA_PREARM` / `ODJI_TUNE_QUAD4R` a1 flags and
-`CP_FLG_QUAD_MRC`.
+kernel #273 vendors), `CP_OP_IQ_30M_PAIR` (9, one-antenna 30.72 MSPS pair-averaged I/Q) and
+`CP_OP_MRC4_IQ_30M` (10, 2 or 4 live chains through the coherent MRC of `n3_mrc4_pi.h` → 15.36
+MSPS int8 I/Q), with the caps word `C30Q` and the `ODJI_CAP_MRC4_30M` / `ODJI_CAP_CHAIN_DROP`
+capability bits.
 The `cp_ctrl_t` control block is the shared contract: CP-owned status and live silicon telemetry
 (`0x00..0x4f`), the AP-owned request block (`0x50..0x7f`), and the AP-owned DC segments
 (`0x80..`, the AP fits the DC with a circle fit ported from djAI and splits the job where it
@@ -51,7 +54,8 @@ steps). The header's own `_Static_assert`s pin the block's layout.
 
 It is the ABI glue for the CP offload path (#73, mapped in #230): the interface the AP hook and
 the CP hook (`cp.bin`) share when the demodulation is offloaded to the Sparrow2 CP. It ties
-together the kernels this series has been porting — the lag-2 discriminator (`CP_OP_DEMOD_30M`),
+together the kernels this series has been porting — the coherent 4-antenna MRC weights
+(`CP_OP_MRC4_IQ_15M` / `CP_OP_MRC4_IQ_30M`, `demod/dsp/n3_mrc4_pi/`),
 the `s2_dcf` chord fit (#229, `ODJI_CAP_DCFIT`), the `n3_gain_map` gain (#233,
 `ODJI_CAP_GAIN_V2`) and the two-antenna coherent MRC (`CP_FLG_DUAL_MRC`). When the N3/G3
 hook/daemon path is wired up to offload demod to the CP, this is the contract both sides
@@ -76,15 +80,16 @@ so the test pins the contract the two sides agree on:
 
 - the **ABI constants** keep the values the OpenN3Display hook and daemon were built against
   (the CP hook load / idle patch addresses and words, the control-block address, the `CPH1` /
-  `CRDY` magics, the job opcodes in order — including the v0.6.3 QUAD / coherent-I/Q ops 6/8/9
-  and the `QUAD` / `CIQ2` capability words, the `ODJI_CAP_*` capability bits and the `CP_FLG_*`
+  `CRDY` magics, the job opcodes in order — including the v0.7.0 20 MHz I/Q ops 9/10, with op 5
+  and the old op 7 pinned as gone, and the `QUAD` / `CIQ2` capability words, the `ODJI_CAP_*`
+  capability bits — `ODJI_CAP_MRC4_30M` / `ODJI_CAP_CHAIN_DROP` included — and the `CP_FLG_*`
   job flags, `CP_FLG_QUAD_MRC` included);
 - the **control-block layout** the header's `_Static_assert` already fixes at compile time is
   re-checked at run time (`offsetof` for `done_seq` 0x1c, `magic` 0x50, `n_seg` 0x80, `seg`
   0x88, and the block inside its 4 KiB page), so a future edit that moves a field fails this
   test, not only a build;
 - the **AP→CP handshake** the header documents works on a control block: the AP arms a 30.72
-  MSPS lag-2 job (dual-ant MRC, cold-seeded DC), the CP sees the armed block and reads the job
+  MSPS coherent-MRC job (op 10, cold-seeded DC), the CP sees the armed block and reads the job
   it was given, a stale `req_seq` is not re-run, a second job is only seen once `req_seq` moves
   again, and the DC-segment path hands the job over (`n_seg == 0` leaves the CP's own mean-based
   DC tracker in charge).
