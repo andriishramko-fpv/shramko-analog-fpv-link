@@ -62,16 +62,38 @@ def _guard(cmd: str) -> None:
         raise SystemExit(f"refusing non-read-only command: {cmd!r}")
 
 
+class AdbError(Exception):
+    """adb itself explained the failure (or did not answer in time); the run must stop
+    and write no report. A command the goggles merely refuses is NOT an AdbError."""
+
+
+def _adb_reason(res) -> str:
+    """The line adb itself uses to explain a failure (device offline, unauthorized, ...),
+    or "" when adb did not explain it. Only a non-zero exit can carry such a line, so
+    ordinary device output that happens to start with "error:" is never mistaken for it."""
+    if res.returncode == 0:
+        return ""
+    for line in ((res.stderr or "") + "\n" + (res.stdout or "")).splitlines():
+        s = line.strip()
+        if s.startswith("error:") or s.startswith("adb:"):
+            return s
+    return ""
+
+
 def run_adb(adb: str, serial: str, shell_cmd: str, timeout: int = 60) -> str:
     _guard(shell_cmd)
     argv = [adb, "-s", serial, "shell", shell_cmd]
     try:
         res = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
-        return (res.stdout or "") + (("\n[stderr]\n" + res.stderr) if res.stderr.strip() else "")
     except subprocess.TimeoutExpired:
-        return "[timeout]"
-    except FileNotFoundError:
-        raise SystemExit(f"adb not found: {adb}")
+        raise AdbError(f"no answer from the device in {timeout} s")
+    except (FileNotFoundError, PermissionError):
+        # One line, and never the folder path: it often holds the person's name (issue #327).
+        raise AdbError(f"adb not found or not runnable: {os.path.basename(adb)}")
+    reason = _adb_reason(res)
+    if reason:
+        raise AdbError(reason)
+    return (res.stdout or "") + (("\n[stderr]\n" + res.stderr) if res.stderr.strip() else "")
 
 
 def detect_model(adb: str, serial: str) -> str:
@@ -111,14 +133,14 @@ def summarize(collected: dict) -> dict:
     }
 
 
-def main() -> int:
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Read-only Goggles 3 recon (Phase 1).")
     ap.add_argument("--serial", help="adb serial of the (already temp-rooted) Goggles 3.")
     ap.add_argument("--adb", default="adb", help="path to adb (default: adb on PATH).")
     ap.add_argument("--out", default="recon-out", help="output directory (kept out of git).")
     ap.add_argument("--dry-run", action="store_true", help="print the plan and exit; touch no device.")
     ap.add_argument("--force-model", action="store_true", help="run even if model is not e3t_zv902 (your own unit).")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     print("Read-only recon plan (no writes to the device):")
     for key, desc, cmd in READ_ONLY_PLAN:
@@ -133,18 +155,23 @@ def main() -> int:
         raise SystemExit("a real run needs --serial (get it from `adb devices` after Shramko Goggles Link enabled root).")
     adb = shutil.which(args.adb) or args.adb
 
-    model = detect_model(adb, args.serial)
-    if model != "e3t_zv902" and not args.force_model:
-        raise SystemExit(f"device model is {model!r}, not Goggles 3 (e3t_zv902). Refusing. Use --force-model for your own unit.")
+    try:
+        model = detect_model(adb, args.serial)
+        if model != "e3t_zv902" and not args.force_model:
+            raise SystemExit(f"device model is {model!r}, not Goggles 3 (e3t_zv902). Refusing. Use --force-model for your own unit.")
 
-    os.makedirs(args.out, exist_ok=True)
-    collected = {}
-    for key, desc, cmd in READ_ONLY_PLAN:
-        print(f"[read] {key} ...")
-        out = run_adb(adb, args.serial, cmd)
-        collected[key] = out
-        with open(os.path.join(args.out, f"{key}.txt"), "w", encoding="utf-8") as fh:
-            fh.write(f"# {desc}\n# $ adb shell {cmd}\n\n{out}")
+        os.makedirs(args.out, exist_ok=True)
+        collected = {}
+        for key, desc, cmd in READ_ONLY_PLAN:
+            print(f"[read] {key} ...")
+            out = run_adb(adb, args.serial, cmd)
+            collected[key] = out
+            with open(os.path.join(args.out, f"{key}.txt"), "w", encoding="utf-8") as fh:
+                fh.write(f"# {desc}\n# $ adb shell {cmd}\n\n{out}")
+    except AdbError as exc:
+        # One line with the reason; the run stops before any report is written (issue #327).
+        print(f"goggles_recon: {exc} - no recon-report.json was written.", file=sys.stderr)
+        return 2
 
     report = {
         "generated": time.strftime("%Y-%m-%dT%H:%M:%S"),
