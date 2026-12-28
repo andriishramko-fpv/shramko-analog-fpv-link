@@ -199,3 +199,46 @@ def test_cli_exit_codes(tmp_path: Path):
     assert bad.returncode == 1
     assert "README.md:2: missing.md" in bad.stdout
     assert "1 dead link(s)" in bad.stdout
+
+
+def test_link_case_mismatch_reported(tmp_path: Path):
+    # The file on disk is docs/guide.md. A link that differs only in letter case is
+    # a 404 on GitHub, but Windows/macOS exists() accepts it, so the checker must
+    # compare against the real directory entries and name the real file (issue #328).
+    _write_files(
+        tmp_path,
+        {
+            "README.md": (
+                "# Home\n"
+                "[Bad file case](docs/Guide.md)\n"
+                "[Bad folder case](Docs/guide.md)\n"
+            ),
+            "docs/guide.md": "# Guide\n",
+        },
+    )
+    res = check_links.check_repo(tmp_path)
+    assert len(res.broken) == 2
+    reasons = {b.link: b.reason for b in res.broken}
+    assert reasons["docs/Guide.md"] == "upper or lower case differs, the file is docs/guide.md"
+    assert reasons["Docs/guide.md"] == "upper or lower case differs, the file is docs/guide.md"
+
+
+def test_self_link_wrong_case(tmp_path: Path):
+    _write_files(tmp_path, {"README.md": "# Home\n[Self](readme.md)\n"})
+    res = check_links.check_repo(tmp_path)
+    assert len(res.broken) == 1
+    assert res.broken[0].link == "readme.md"
+    assert res.broken[0].reason == "upper or lower case differs, the file is README.md"
+
+
+def test_correct_case_links_stay_valid(tmp_path: Path):
+    _write_files(
+        tmp_path,
+        {
+            "README.md": "# Home\n[Guide](docs/guide.md)\n[Deep](docs/sub/deep.md)\n",
+            "docs/guide.md": "# Guide\n",
+            "docs/sub/deep.md": "# Deep\n",
+        },
+    )
+    res = check_links.check_repo(tmp_path)
+    assert res.broken == []

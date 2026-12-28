@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 from bisect import bisect_right
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -337,6 +338,36 @@ def _line_starts(text: str) -> list[int]:
     return starts
 
 
+def _walk_case(root: Path, parts: tuple[str, ...]) -> tuple[Optional[list[str]], bool]:
+    """Match each path component against the real directory entries under root.
+
+    Returns (actual_parts, exact_case): actual_parts is None when a component is
+    missing entirely; exact_case is False when a component exists but its letter
+    case differs from the link. Names are compared directly (not via exists()), so
+    the verdict is identical on case-insensitive Windows/macOS and case-sensitive
+    Linux filesystems -- a link that differs only in case is caught everywhere.
+    """
+    current = root
+    actual: list[str] = []
+    exact = True
+    for part in parts:
+        try:
+            entries = list(current.iterdir())
+        except OSError:
+            return None, False
+        match = next((e for e in entries if e.name == part), None)
+        if match is None:
+            lowered = part.lower()
+            match = next((e for e in entries if e.name.lower() == lowered), None)
+            if match is not None:
+                exact = False
+        if match is None:
+            return None, False
+        actual.append(match.name)
+        current = match
+    return actual, exact
+
+
 def check_repo(root: Path) -> CheckResult:
     root_resolved = root.resolve()
     md_files = list_markdown_files(root_resolved)
@@ -426,8 +457,30 @@ def check_repo(root: Path) -> CheckResult:
                 )
                 continue
 
-            if not target_resolved.exists():
+            # Case-aware existence (issue #328): on Windows/macOS a link whose path
+            # differs from the file on disk only in letter case still resolves, but
+            # GitHub is case-sensitive and would 404. os.path.relpath keeps the link's
+            # own casing; _walk_case compares it against the real directory entries, so
+            # the verdict is the same on every platform.
+            rel_parts = tuple(
+                p
+                for p in Path(os.path.relpath(str(target_path), str(root_resolved))).parts
+                if p not in (".", "")
+            )
+            actual_parts, exact_case = _walk_case(root_resolved, rel_parts)
+            if actual_parts is None:
                 broken.append(BrokenLink(rel_src, lineno, link, "target file does not exist"))
+                continue
+            if not exact_case:
+                actual_rel = Path(*actual_parts).as_posix()
+                broken.append(
+                    BrokenLink(
+                        rel_src,
+                        lineno,
+                        link,
+                        f"upper or lower case differs, the file is {actual_rel}",
+                    )
+                )
                 continue
 
             if fragment:
