@@ -31,6 +31,10 @@ _HEADER_RE = re.compile(
 _FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*(\w*)\s*$")
 _ATX_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}(?:[ \t]|$)")
 _MERMAID_LABEL_RE = re.compile(r'"[^"]*"')
+# Text in single backticks (a command, a file name, a menu label) and web addresses: these must
+# stay byte-identical in every language, so a translation that lost or translated one is warned.
+_INLINE_CODE_RE = re.compile(r"`([^`]+)`")
+_URL_RE = re.compile(r"https?://[^\s<>()\[\]\"']+")
 
 
 @dataclass(frozen=True)
@@ -80,6 +84,40 @@ def _scan(text: str) -> tuple[int, list[str]]:
         if _ATX_HEADING_RE.match(line):
             headings += 1
     return headings, mermaid
+
+
+def _collect_protected(text: str) -> list[str]:
+    """Inline-code spans and web addresses from the prose (outside fenced code blocks and diagrams),
+    in order of first appearance, without duplicates. These are the strings that must stay
+    byte-identical in every language: a command, a file name or a link that a translation lost or
+    translated would send the pilot looking for something that does not exist."""
+    items: list[str] = []
+    seen: set[str] = set()
+    fence_char = ""
+    fence_len = 0
+    for line in text.splitlines():
+        m = _FENCE_RE.match(line)
+        if m and not fence_char:
+            fence_char = m.group(1)[0]
+            fence_len = len(m.group(1))
+            continue
+        if fence_char and m and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len:
+            fence_char = ""
+            fence_len = 0
+            continue
+        if fence_char:
+            continue
+        for match in _INLINE_CODE_RE.finditer(line):
+            item = match.group(1)
+            if item not in seen:
+                seen.add(item)
+                items.append(item)
+        for match in _URL_RE.finditer(line):
+            item = match.group(0)
+            if item not in seen:
+                seen.add(item)
+                items.append(item)
+    return items
 
 
 def _normalize_mermaid(block: str) -> str:
@@ -159,7 +197,8 @@ def check_repo(root: Path) -> CheckResult:
             findings.append(Finding(source, "error", f"the English page docs/pilots/{page} does not exist"))
             continue
         _check_stale(root, source, page, m.group("hash"), findings)
-        en_headings, en_mermaid = _scan(_read(en_path))
+        en_text = _read(en_path)
+        en_headings, en_mermaid = _scan(en_text)
         tr_headings, tr_mermaid = _scan(tr_text)
         if tr_headings != en_headings:
             findings.append(
@@ -189,6 +228,13 @@ def check_repo(root: Path) -> CheckResult:
                             "(label text removed)",
                         )
                     )
+        # A command, a file name or a link that the translation lost or translated: a WARNING, not
+        # an error, because a page that is a version behind may miss some for a good reason.
+        for item in _collect_protected(en_text):
+            if item not in tr_text:
+                findings.append(
+                    Finding(source, "warning", f"missing from the translation: `{item}`")
+                )
     return CheckResult(translations_checked=checked, findings=findings)
 
 
@@ -219,7 +265,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             warnings += 1
     print(
         f"Checked {result.translations_checked} translation(s); "
-        f"{errors} error(s), {warnings}warning(s)."
+        f"{errors} error(s), {warnings} warning(s)."
     )
     return 1 if errors else 0
 

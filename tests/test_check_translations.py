@@ -25,7 +25,7 @@ flowchart LR
 
 ## Section two
 
-Some text.
+Some text. Run `--seconds` and see the guide at <https://example.com/guide>.
 """
 
 UNKNOWN_HASH = "0123456789abcdef0123456789abcdef01234567"
@@ -45,7 +45,7 @@ flowchart LR
 
 ## Раздел два
 
-Текст.
+Текст. Запустите `--seconds` и смотрите руководство на <https://example.com/guide>.
 """
 
 
@@ -190,7 +190,7 @@ def test_cli_exit_codes(tmp_path: Path):
         text=True,
     )
     assert ok.returncode == 0
-    assert "0 error(s), 0warning(s)" in ok.stdout
+    assert "0 error(s), 0 warning(s)" in ok.stdout
 
     bad_dir = tmp_path / "bad"
     _make_repo(bad_dir)
@@ -203,3 +203,31 @@ def test_cli_exit_codes(tmp_path: Path):
     assert bad.returncode == 1
     assert "unknown commit hash" in bad.stdout
     assert "1 error(s)" in bad.stdout
+
+
+def test_a_changed_command_is_a_warning(tmp_path: Path):
+    # The command `--seconds` must stay byte-identical. A translation that changed
+    # it (translated it, say) lost it, and the check warns with the page and the text.
+    hash_value = _make_repo(tmp_path)
+    tr = _good_translation(hash_value).replace("--seconds", "--секунды")
+    _write_translation(tmp_path, tr)
+    res = check_translations.check_repo(tmp_path)
+    assert _errors(res) == []
+    warnings = _warnings(res)
+    assert len(warnings) == 1
+    assert "--seconds" in warnings[0].message
+
+
+def test_a_changed_link_is_a_warning(tmp_path: Path):
+    # A link's web address must stay byte-identical. A translation that changed (or
+    # dropped) it lost the English address, and the check warns with the page and the text.
+    hash_value = _make_repo(tmp_path)
+    tr = _good_translation(hash_value).replace(
+        "https://example.com/guide", "https://example.com/other"
+    )
+    _write_translation(tmp_path, tr)
+    res = check_translations.check_repo(tmp_path)
+    assert _errors(res) == []
+    warnings = _warnings(res)
+    assert len(warnings) == 1
+    assert "https://example.com/guide" in warnings[0].message
