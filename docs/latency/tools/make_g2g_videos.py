@@ -23,6 +23,7 @@ system is implied by any of them.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -94,20 +95,23 @@ def build(name, base_ms, jitter_ms, noise_sd, stim_amp, eye_mode, expect, seed, 
          "-s", "%dx%d" % (W, H), "-r", str(FPS), "-i", "-",
          "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", path],
         stdin=subprocess.PIPE)
-    for k in range(int(DUR * FPS)):
-        ts = (k + np.linspace(0, 1, N_SUB, endpoint=False)) / FPS
-        s = level(ts, tog).mean()
-        e = level(ts, eye_ev).mean() if len(eye_ev) else 0.0
-        img = np.full((H, W), BG, np.uint8)
-        img[STIM_ROI[1]:STIM_ROI[1] + STIM_ROI[3], STIM_ROI[0]:STIM_ROI[0] + STIM_ROI[2]] = \
-            int(round(BG + stim_amp * s))
-        img[EYE_ROI[1]:EYE_ROI[1] + EYE_ROI[3], EYE_ROI[0]:EYE_ROI[0] + EYE_ROI[2]] = \
-            int(round(BG + AMP * e))
-        if noise_sd:
-            img = np.clip(img.astype(np.float64) + rng.normal(0, noise_sd, img.shape), 0, 255)
-            img = img.astype(np.uint8)
-        p.stdin.write(img.tobytes())
-    p.stdin.close()
+    try:
+        for k in range(int(DUR * FPS)):
+            ts = (k + np.linspace(0, 1, N_SUB, endpoint=False)) / FPS
+            s = level(ts, tog).mean()
+            e = level(ts, eye_ev).mean() if len(eye_ev) else 0.0
+            img = np.full((H, W), BG, np.uint8)
+            img[STIM_ROI[1]:STIM_ROI[1] + STIM_ROI[3], STIM_ROI[0]:STIM_ROI[0] + STIM_ROI[2]] = \
+                int(round(BG + stim_amp * s))
+            img[EYE_ROI[1]:EYE_ROI[1] + EYE_ROI[3], EYE_ROI[0]:EYE_ROI[0] + EYE_ROI[2]] = \
+                int(round(BG + AMP * e))
+            if noise_sd:
+                img = np.clip(img.astype(np.float64) + rng.normal(0, noise_sd, img.shape), 0, 255)
+                img = img.astype(np.uint8)
+            p.stdin.write(img.tobytes())
+        p.stdin.close()
+    except BrokenPipeError:
+        pass                              # ffmpeg died early; the exit code below reports it
     p.wait()
     if p.returncode != 0:
         raise SystemExit("ffmpeg failed for %s" % name)
@@ -125,6 +129,9 @@ def build(name, base_ms, jitter_ms, noise_sd, stim_amp, eye_mode, expect, seed, 
 def main(argv):
     if len(argv) < 1:
         raise SystemExit("usage: make_g2g_videos.py <outdir>")
+    if shutil.which("ffmpeg") is None:
+        print("ffmpeg not found: install FFmpeg and put it on PATH", file=sys.stderr)
+        return 2
     outdir = argv[0]
     os.makedirs(outdir, exist_ok=True)
     manifest = {"generator": os.path.basename(__file__), "note":
