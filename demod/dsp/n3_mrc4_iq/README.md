@@ -10,6 +10,13 @@ Both kernels were introduced in OpenN3Display **v0.6.3** and are pinned here to 
 `9f0dbc8d40cf2d6b014cec1abb5e5cdb2772b167`, 2026-12-22, GPL-3.0-or-later), ported under AGPL-3.0 section 13 (GPL-3.0 code combines with ours; the
 SPDX headers are kept). Repinned from v0.6.3 (`9d6d3bab`) to dev HEAD so the prior-art matches current upstream: dev HEAD compacted the IQ8X4 ring slot to 8 B/sample (one path mode across all four chains; v0.6.3 used 16 B) and folded in the step-5 fast path that was on the `feat/analog-latency-cpu-opt` branch — the combiner output is byte-identical (host digest `bf25f7a9`, re-verified). See [`THIRD_PARTY.md`](../../THIRD_PARTY.md).
 
+**Update 2026-12-28 — OpenN3Display v0.7.0 (`b5589e7`).** This folder gains the DC-tracking FM detector
+`n3_iq_dc.h` (new in v0.7.0, commit `9e1cf79`) with its host test `test_n3_iq_dc.c`; `n3_iq_demod.h` is
+re-pinned to v0.7.0 and picks up the upstream abs-tweak in `n3_iq_disc_idx` (semantically identical — the
+combiner/demod host digest `bf25f7a9` is unchanged, `test_n3_iq_pipeline` ALL PASS re-verified). `n3_mrc4_iq.h`
+is byte-identical between `9f0dbc8d` and v0.7.0 (delta 0). The `n3_iq_dc.h` host test passes on x64 scalar and
+NEON-emulated paths with the same digest `4ed1923c3e2c787d`, no goggles.
+
 ## Why this port — the v0.6.3 finding
 
 The headline v0.6.3 improvement is an **unbiased 4-antenna MRC reference weight**
@@ -33,6 +40,8 @@ for the Sparrow2 CP hook, and it is the piece the N3 low-latency pipeline needs.
 | `n3_iq_demod.h` | companion: A55 complex-baseband 6 MHz IF LPF FIR + FM discriminator + click blanker; NEON path on aarch64, scalar path elsewhere |
 | `test_n3_iq_pipeline.c` | host unit test + SNR benchmark (7 checks) — runs on x64 with no goggles |
 | `test_neon_emul.h` | host-only plain-C model of the AArch64 NEON intrinsics `n3_iq_demod.h` uses (pinned to dev HEAD `9f0dbc8d`): lets the NEON path be built and compared on x86; never included by device code |
+| `n3_iq_dc.h` | (v0.7.0) the opt-in FM detector with DC tracking for coherent QUAD I/Q: turns the combined int8 I/Q (15.36 MSPS) into int8 FM while tracking the DC offset left in the combined I/Q (chord fit + information filter, per-sample FP16 on aarch64; NEON and plain-C paths give the same integers); depends on the sibling `n3_iq_demod.h` (9 FIR taps) |
+| `test_n3_iq_dc.c` | (v0.7.0) host test for `n3_iq_dc.h` — runs on x64 with no goggles, scalar and `-DN3_DC_NEON` paths, same digest |
 
 ## Run the host test (no goggles)
 
