@@ -29,15 +29,13 @@ int main(int argc, char **argv)
     const char *ln = getenv("LANE");
     uint32_t lane = 0u;
     if (ln) {
-        if (ln[0] == 'm') lane = CVBS_SNAP_LANE_MRC;
-        else if (ln[0] == 'd') lane = CVBS_SNAP_LANE_DIV;
+        if (strcmp(ln, "mrc") == 0) lane = CVBS_SNAP_LANE_MRC;
+        else if (strcmp(ln, "div") == 0) lane = CVBS_SNAP_LANE_DIV;
+        else if (strcmp(ln, "0") == 0) lane = 0u;
+        else if (strcmp(ln, "1") == 0) lane = 1u;
         else {
-            int lane_num = atoi(ln);
-            if (lane_num < 0 || lane_num > 1) {
-                fprintf(stderr, "error: LANE must be 0, 1, mrc, or div, got '%s'\n", ln);
-                return 1;
-            }
-            lane = (uint32_t)lane_num;
+            fprintf(stderr, "error: LANE must be 0, 1, mrc, or div, got '%s'\n", ln);
+            return 1;
         }
     }
     uint32_t fs_hint = getenv("FS_AUTO") ? 0u : 15360000u;

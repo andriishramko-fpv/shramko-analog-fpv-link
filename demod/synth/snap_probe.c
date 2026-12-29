@@ -38,15 +38,13 @@ int main(int argc, char **argv)
     uint32_t stride = strcmp(argv[2], "pair") == 0 ? 4u : 2u;
     uint32_t lane = 0u;
     if (argc > 3) {
-        if (argv[3][0] == 'm') lane = CVBS_SNAP_LANE_MRC;
-        else if (argv[3][0] == 'd') lane = CVBS_SNAP_LANE_DIV;
+        if (strcmp(argv[3], "mrc") == 0) lane = CVBS_SNAP_LANE_MRC;
+        else if (strcmp(argv[3], "div") == 0) lane = CVBS_SNAP_LANE_DIV;
+        else if (strcmp(argv[3], "0") == 0) lane = 0u;
+        else if (strcmp(argv[3], "1") == 0) lane = 1u;
         else {
-            int lane_num = atoi(argv[3]);
-            if (lane_num < 0 || lane_num > 1) {
-                fprintf(stderr, "error: lane must be 0, 1, mrc, or div, got '%s'\n", argv[3]);
-                return 2;
-            }
-            lane = (uint32_t)lane_num;
+            fprintf(stderr, "error: lane must be 0, 1, mrc, or div, got '%s'\n", argv[3]);
+            return 2;
         }
     }
     uint32_t fs_hint = argc > 4 ? (uint32_t)strtoul(argv[4], 0, 10) : 0u;
