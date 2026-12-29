@@ -393,20 +393,34 @@ def plot(res, map_name, out_path):
 
 
 def main():
-    # Boot index: 12 = cold start from DJI's stock gain (the demanding case: the drone is close,
-    # so the receiver is overloaded at t=0 and the controller must climb out of it). 0 = the gain
-    # v0.2 already uses at start. Overridable on the command line:  python sim_agc.py [boot_index]
-    boot_index = int(sys.argv[1]) if len(sys.argv) > 1 else 12
+    import argparse
+    parser = argparse.ArgumentParser(description="AGC closed-loop simulator (issue #33)")
+    parser.add_argument("boot_index", type=int, nargs="?", default=12,
+                        help="boot gain index 0-13 (default: 12 = DJI stock gain)")
+    parser.add_argument("--out", metavar="FOLDER",
+                        help="output folder for plots (required when boot_index != 12)")
+    args = parser.parse_args()
+
+    # Validate boot index
+    if args.boot_index < 0 or args.boot_index > 13:
+        parser.error("boot_index must be 0-13, got %d" % args.boot_index)
+
+    # When boot_index != 12, require --out to avoid overwriting repository pictures
+    if args.boot_index != 12 and not args.out:
+        parser.error("--out FOLDER is required when boot_index != 12 (to avoid overwriting repository pictures)")
+
+    boot_index = args.boot_index
     print("AGC closed-loop simulator (issue #33), boot index %d" % boot_index)
     print("=" * 60)
     all_ok = True
+    out_folder = args.out if args.out else HERE
     for map_name, gain_fn in MAPS:
         res = run_flight(gain_fn, boot_index=boot_index)
         f_ok, notes = check_acceptance(res, map_name)
         s_ok, s_notes = check_steady_state(gain_fn)
         ok = f_ok and s_ok
         all_ok = all_ok and ok
-        out = os.path.join(HERE, "sim_agc_%s.png" % map_name)
+        out = os.path.join(out_folder, "sim_agc_%s.png" % map_name)
         plot(res, map_name, out)
         print("\nmap '%s' (boot index %d):" % (map_name, boot_index))
         print("  flight acceptance: %s" % ("PASS" if f_ok else "FAIL"))
