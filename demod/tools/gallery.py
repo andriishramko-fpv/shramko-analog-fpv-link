@@ -218,6 +218,7 @@ def render_html(entries: List[GalleryEntry]) -> str:
             <div><dt>Sample rate</dt><dd>{_format_rate(e.sample_rate_hz)} ({e.sample_rate_hz:,} Hz)</dd></div>
             <div><dt>Pulses (H / EQ / BR)</dt><dd>{e.n_h} / {e.n_eq} / {e.n_broad} &middot; V-sync: {vsync_text}</dd></div>
           </dl>
+          {f'<p class="no-picture">No picture: the decoder found no usable line in this recording.</p>' if e.rows_filled == 0 else ''}
         </div>
       </article>"""
         )
@@ -401,6 +402,11 @@ def main(argv: List[str] | None = None) -> int:
         help="Allow writing output inside the repository tree (not recommended for git cleanliness).",
     )
     args = ap.parse_args(argv)
+
+    # Check if output path is a file (issue #359)
+    if args.out_dir.exists() and args.out_dir.is_file():
+        print(f"error: output path is a file, not a directory: {args.out_dir}", file=sys.stderr)
+        return 2
 
     if not args.allow_in_repo and _is_inside(args.out_dir, REPO_ROOT):
         print(
