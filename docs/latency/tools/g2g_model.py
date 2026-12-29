@@ -204,6 +204,13 @@ if __name__ == "__main__":
     ap.add_argument("--n", type=int, default=200_000)
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
+
+    # Validate --n and --seed (issue #358)
+    if a.n < 1:
+        ap.error("--n must be at least 1, got %d" % a.n)
+    if a.seed < 0:
+        ap.error("--seed must not be negative, got %d" % a.seed)
+
     print("=== DISPLAY-ROUTE.md section 1: full listening, no holes ===")
     report("PAL", "100", 1.0, 1.0, a.n, a.seed)
     print()
