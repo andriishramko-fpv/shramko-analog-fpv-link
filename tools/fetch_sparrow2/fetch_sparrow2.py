@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,15 +38,24 @@ DEFAULT_TARGETS = ["cp.img", "l1c.img", "dsp.img", "ipc.bin", "bootarea.img", "a
 # Device-side verbs this tool may run. All read; none change device state.
 ALLOWED_FIRST_TOKENS = {"getprop", "ls", "sha256sum", "cat", "stat"}
 
+# A --targets entry is one file name: letters, digits, . _ -, never a path, never starting with a dot.
+_TARGET_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
+
 
 def _guard(shell_cmd: str) -> None:
-    for part in shell_cmd.split("||"):
-        part = part.strip()
-        if not part:
-            continue
-        first = part.split()[0]
-        if first not in ALLOWED_FIRST_TOKENS:
-            raise SystemExit(f"refusing non-read-only device command: {shell_cmd!r}")
+    # The puller appends " 2>/dev/null" to its own sha256sum command; that one redirect stays allowed.
+    scanned = shell_cmd.rstrip()
+    if scanned.endswith("2>/dev/null"):
+        scanned = scanned[: -len("2>/dev/null")].rstrip()
+    # The guard used to look at the first word only, so a target like "cp.img;id" or "cp.img | wc"
+    # smuggled a second command, a pipe, a redirect or a command substitution past it. Reject the shell
+    # metacharacters that could do that (the allowed "2>/dev/null" is already removed above).
+    for ch in ";|&<>$`\n":
+        if ch in scanned:
+            raise SystemExit(f"refusing device command with {ch!r}: {shell_cmd!r}")
+    first = scanned.split()[0] if scanned.split() else ""
+    if first not in ALLOWED_FIRST_TOKENS:
+        raise SystemExit(f"refusing non-read-only device command: {shell_cmd!r}")
 
 
 def run_adb(adb: str, serial: str, argv_tail: list, timeout: int = 180) -> subprocess.CompletedProcess:
@@ -100,6 +110,13 @@ def main() -> int:
 
     targets = [t.strip() for t in args.targets.split(",")] if args.targets else list(DEFAULT_TARGETS)
 
+    # A target is one file name (letters, digits, . _ -), never a path and never starting with a dot:
+    # "--targets ../../../x.bin" used to write outside --out, "cp.img;id" smuggled a second command into
+    # the device shell line, and "cp.img," asked for the whole folder. Checked before any device call.
+    for _t in targets:
+        if not _TARGET_NAME.match(_t) or _t.startswith("."):
+            ap.error(f"--targets: {_t!r} is not one file name of letters, digits, . _ - (and does not start with a dot)")
+
     print(f"Copy plan from {DEVICE_DIR} (device-side reads only, no writes to the goggles):")
     for name in targets:
         print(f"  $ adb -s <serial> pull {DEVICE_DIR}/{name} <out>/{name}")
@@ -111,7 +128,12 @@ def main() -> int:
         raise SystemExit("a real run needs --serial (see `adb devices`).")
 
     adb = shutil.which(args.adb) or args.adb
-    model = shell(adb, args.serial, "getprop ro.product.device").strip().splitlines()[0]
+    # A silent or failing getprop used to surface as "device model is '[stderr]', not Goggles 3" (or an
+    # IndexError on an empty answer); the real reason is that nobody answered. One clear line.
+    _model_raw = shell(adb, args.serial, "getprop ro.product.device").strip()
+    model = _model_raw.splitlines()[0] if _model_raw else ""
+    if not model or model == "[stderr]":
+        raise SystemExit("the goggles did not answer (getprop ro.product.device returned nothing); check the cable and `adb devices`")
     if model != "e3t_zv902" and not args.force_model:
         raise SystemExit(f"device model is {model!r}, not Goggles 3 (e3t_zv902). Refusing. Use --force-model for your own unit.")
 
@@ -140,7 +162,9 @@ def main() -> int:
     txt = os.path.join(args.out, "sha256sums.txt")
     with open(txt, "w", encoding="utf-8") as fh:
         for e in entries:
-            fh.write(f"{e['local_sha256']}  {e['name']}\n")
+            # A file that could not be copied gets no line here (it used to leave a blank checksum).
+            if e["local_sha256"]:
+                fh.write(f"{e['local_sha256']}  {e['name']}\n")
     manifest = {
         "generated": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "model": model,
@@ -152,7 +176,8 @@ def main() -> int:
 
     print(f"\nsha256sum (local copies) written to {txt}")
     for e in entries:
-        print(f"{e['local_sha256']}  {e['name']}")
+        if e["local_sha256"]:
+            print(f"{e['local_sha256']}  {e['name']}")
     missing = [e["name"] for e in entries if not e["match"]]
     if missing:
         print(f"\nNOT verified against the device: {', '.join(missing)}")
