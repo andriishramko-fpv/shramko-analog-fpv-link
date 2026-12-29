@@ -2366,6 +2366,66 @@ static __attribute__((noinline)) void n3_tpl_patch(void)
 }
 #endif
 
+#if defined(ENABLE_CP_OFFLOAD) && !defined(TARGET_G3_1400)
+static struct {
+    int32_t  dc_q10[8];
+    uint32_t ma[4];
+    uint32_t idle[4];
+} g_qdc;
+
+/* QUAD i8x4 ring (dma_cfg RXDFE_CFG_I8X4): 8 B per slot, int8 each, with all 4 chains in the same path mode:
+ * word 0 = [I0 Q0 I1 Q1] (RX0, RX1), word 1 = [I2 Q2 I3 Q3] (ANT2, ANT3). quad_pi_probe() reads it for both rates. */
+#include "quad_pi/s2_quad_pi.h"
+
+/* Which weights QUAD (mask 0x0f) runs with: those of quad_pi/s2_quad_pi.h. The comparison build
+ * (-DODJI_QUAD_OLD_WEIGHTS) keeps the weights of v0.6.2 and v0.6.3 below at 10 MHz: smoothed over ~17 ms, they do not
+ * follow a moving transmitter and do not turn a noisy antenna down. */
+#ifndef ODJI_QUAD_OLD_WEIGHTS
+#define QUAD_USES_PI(x2) 1
+#else
+#define QUAD_USES_PI(x2) (x2)
+/* 10 MHz: probes, chord/circle fit and DC words as DUAL (up to 24 probes at offsets 0, 5, 80, 85, ...), from 0 after a
+ * cold arm or gain change. Returns the largest mean_abs of the chains, for the AGC. */
+static __attribute__((noinline)) uint32_t quad_dc_probe(const uint32_t *src, uint32_t n_samps, uint32_t cold_seed)
+{
+    uint32_t *zp = (uint32_t *)&g_qdc;
+    for (uint32_t i = cold_seed ? sizeof(g_qdc) / 4u : 0u; i--;) zp[i] = 0u;
+    return quad_pi_probe(src, n_samps, 0u);
+}
+
+/* FM flag FM_FLG_IQ_OUT: coherent 4-antenna MRC weights (n3_mrc4_iq.h) on the same 8 B slots and the negated
+ * DC of quad_dc_probe(), into the CP's parameter words par[4..7] behind that DC in par[0..3]. Smoothed across chunks
+ * and epochs; cold_seed (g_cp_need_reseed: cold arm, gain change) restarts power, reference chain and correlation
+ * from this chunk alone. Updated on a cold seed, before the first seed and on every 4th chunk otherwise (~1.9 kHz at
+ * 7.5 k chunks/s, smoothed over ~17 ms): the 24 uncached SHARERAM probe reads are the cost, and every chunk loads the
+ * held weights again. */
+static n3_mrc4_state_t g_mrc4;
+static uint32_t g_mrc4_tick;   /* 32-bit: saves the byte zero-extend; HOOK_ITCM is nearly full */
+static __attribute__((noinline)) void mrc4_iq_weights(const uint32_t *src, uint32_t n_slots, uint32_t par[8],
+                                                      int cold_seed)
+{
+    if (cold_seed || !g_mrc4.seeded || (++g_mrc4_tick & 3u) == 0u)
+        n3_mrc4_update_weights(&g_mrc4, src, n_slots, par, cold_seed);
+    par[4] = g_mrc4.wr[0];
+    par[5] = g_mrc4.wi[0];
+    par[6] = g_mrc4.wr[1];
+    par[7] = g_mrc4.wi[1];
+}
+#endif /* ODJI_QUAD_OLD_WEIGHTS */
+
+/* CP_OP_MRC4_IQ_15M and _30M parameters from seg[0][0] (s2_cp_offload.h): [0..3] = negated DC, [4..7] =
+ * {Wr01, Wi01, Wr23, Wi23} in Q8, both as packed int16 lanes; [8..9] = the DC of a weighted pair, which only the
+ * 20 MHz op reads. Call only after the job that read seg[] last is done. */
+static __attribute__((noinline)) void mrc4_iq_load(cp_ctrl_t *cpc, const uint32_t par[8], uint32_t qma)
+{
+    volatile uint32_t *pw = &cpc->seg[0][0];
+    for (uint32_t i = 0u; i < 8u; i++) pw[i] = par[i];
+    n3_mrc4_dc30(pw + 8, par);
+    cpc->seg_ma = qma;
+    cpc->n_seg  = 0u;
+}
+#endif
+
 static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_out_bytes, uint32_t ant_sel,
                             uint32_t bw_code, uint32_t flags)
 {
@@ -2481,6 +2541,13 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
 #endif
     uint32_t ant_mask = ant_sel_to_mask(ant_sel);
     const int      dual_mrc       = (popcount4(ant_mask) == 2u) ? 1 : 0;
+    const int      quad_mrc       = (popcount4(ant_mask) == 4u) ? 1 : 0;
+#if defined(ENABLE_CP_OFFLOAD) && !defined(TARGET_G3_1400)
+    /* 30.72 MSPS QUAD (x2) and coherent I/Q out (iq_out) are not wired into this hook yet: the QUAD-PI
+     * layer runs its 10 MHz mode-7 path. Follow-up: the 20 MHz ring and the FM_FLG_IQ_OUT daemon flag. */
+    const int x2     = 0;
+    const int iq_out = 0;
+#endif
     const uint32_t expected_ctl   = 1u | (1u << 8) | (ant_mask << 16);
     const uint32_t warm_key       = expected_ctl | ((uint32_t)decim2_bw << 31) |
                                     ((uint32_t)decim32_clr << 30) | ((uint32_t)use_cp << 29) |
@@ -2602,6 +2669,13 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
 #endif
             (void)cp_exec_job(CP_OP_RESET_STATE, 0u, 0u, 0u, 0u, 1u, NULL);
             g_cp_need_reseed = 1u;
+#if defined(ENABLE_CP_OFFLOAD) && !defined(TARGET_G3_1400)
+            g_pi.w.nb = 0;
+            g_pi.cold = 0u;     /* the reseed above asks for it */
+#ifdef ODJI_QUAD_OLD_WEIGHTS
+            g_mrc4.seeded = 0u;
+#endif
+#endif
         }
 #endif
     }
@@ -2640,7 +2714,18 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
             if (init_avail >= seed_bytes) {
                 uint32_t probe_off = (prev_wr >= seed_bytes) ? ((prev_wr - seed_bytes) & ~31u) : 0u;
                 const uint32_t *psrc = (const uint32_t *)(uintptr_t)(ring_base + probe_off);
-                if (dual_mrc) {
+                if (quad_mrc) {
+#if defined(ENABLE_CP_OFFLOAD) && !defined(TARGET_G3_1400)
+                    /* 0x00103100 + 0x0f packs 4 x int8 I/Q into 8 B a slot, the stride of AUTO */
+                    if (QUAD_USES_PI(x2)) {
+                        init_mean_abs = quad_pi_probe(psrc, 256u, (x2 ? QUAD_PI_COLD | QUAD_PI_X2 : QUAD_PI_COLD) |
+                                                              (iq_out ? (flags >> 16) & QUAD_PI_DROP : 0u));
+                    }
+#ifdef ODJI_QUAD_OLD_WEIGHTS
+                    else init_mean_abs = quad_dc_probe(psrc, 256u, 1u);
+#endif
+#endif
+                } else if (dual_mrc) {
                     dup2 = detect_dual_dup2(psrc);
                     uint32_t ws    = dup2 ? 4u : 2u;
                     uint32_t b_off = dup2 ? 3u : 1u;
@@ -3006,6 +3091,35 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
                 /* DC per <= 512-sample segment from the circle fit (lane A cuts a segment at a DC step),
                  * fitted while the CP still demodulates the previous chunk */
                 const uint32_t fit_c0 = DWT_CYCCNT_REG;
+#if defined(ENABLE_CP_OFFLOAD) && !defined(TARGET_G3_1400)
+                if (quad_mrc) {
+                    uint32_t qma;
+                    uint32_t *const qdc = g_pi.w.par;   /* the DC words and, for I/Q, the weights */
+                    if (QUAD_USES_PI(x2)) {
+                        qma = quad_pi_probe(chunk_src, take, g_cp_need_reseed | (x2 ? QUAD_PI_X2 : 0u) |
+                                            (iq_out ? QUAD_PI_IQ | ((flags >> 16) & (QUAD_PI_SLOW | QUAD_PI_DROP)) : 0u));
+                    }
+#ifdef ODJI_QUAD_OLD_WEIGHTS
+                    else {
+                        qma = quad_dc_probe(chunk_src, take, g_cp_need_reseed);
+                        /* AGC gain steps move CH0 and CH1 together: keep smoothed MRC weights across gain steps. */
+                        if (iq_out) mrc4_iq_weights(chunk_src, take, qdc, 0);
+                    }
+#endif
+                    if (!cp_pipe_flush(&cp_inflight, &cp_pub, &live_mean_abs)) { dma_frozen = 1; break; }
+                    if (iq_out) {
+                        mrc4_iq_load(cpc, qdc, qma);
+                    } else {
+                    cpc->param0    = qdc[0];
+                    cpc->param1    = qdc[1];
+                    cpc->seg[0][0] = qdc[2];
+                    cpc->seg[0][1] = qdc[3];
+                    cpc->seg_ma    = qma;
+                    cpc->n_seg     = 0u;
+                    }
+                } else
+#endif
+                {
                 const uint32_t ws = dup2 ? 4u : 2u, b_off = dup2 ? 3u : 1u;
                 if (fm_ma_ab[0] == 0u) fm_ma_ab[0] = live_mean_abs;
                 uint32_t ns = 0u, off = 0u;
@@ -3043,6 +3157,7 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
                                             (uint32_t)(uintptr_t)out_ptr32, take, 1u);
                 if (!cp_inflight) { dma_frozen = 1; break; }
                 g_cp_need_reseed = 0u;
+                }
             } else {
                 uint32_t cp_ma = live_mean_abs;
                 cpc->n_seg = 0u;   /* CP's own mean-based DC tracker, synchronous as before */
