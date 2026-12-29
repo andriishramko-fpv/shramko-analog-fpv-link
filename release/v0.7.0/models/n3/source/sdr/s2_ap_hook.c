@@ -2433,12 +2433,9 @@ static __attribute__((noinline)) void run_iq_field_fm(void *dev, uint32_t total_
     const int wait_win      = (flags & 1u) ? 1 : 0;
     const int decim2_bw     = (flags & 2u) ? 1 : 0;
     const int keep_dma_warm = (flags & 8u) ? 1 : 0;
-#if !defined(TARGET_G3_1400) && defined(ENABLE_CP_OFFLOAD)
-    const int use_dsp       = (!decim2_bw && (flags & 262144u) &&
-                               ((dsp_ctrl_t *)(uintptr_t)DSP_CTRL_ADDR)->magic == DSP_READY_MAGIC) ? 1 : 0;
-#else
+    /* DSP offload gated out of the CP build: HOOK_ITCM overflow (3181 B).
+       QUAD-PI (quad_pi/s2_quad_pi.h) is the CP demod path; upstream has no DSP path. */
     const int use_dsp       = 0;
-#endif
 #if defined(TARGET_G3_1400) || defined(ENABLE_CP_OFFLOAD)
     const int use_cp        = (use_dsp || ((flags & 64u) && ((cp_ctrl_t *)(uintptr_t)CP_CTRL_ADDR)->cp_ready == CP_READY_MAGIC)) ? 1 : 0;
 #else
