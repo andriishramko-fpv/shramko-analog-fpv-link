@@ -3751,6 +3751,7 @@ static void odji_sdr_task(void *arg)
             send_rsp(opened, CMD_READ_MEM, 0u, (const void *)(uintptr_t)addr, len);
             break;
         }
+#if !defined(ENABLE_CP_OFFLOAD) || defined(TARGET_G3_1400)
         case CMD_IQ_CAPTURE: {
             uint32_t st = 0u;
             uint32_t cap_len = run_iq_capture(req->a0, req->a1, req->a2, req->a3, 500u, &st);
@@ -3787,6 +3788,7 @@ static void odji_sdr_task(void *arg)
             send_rsp(opened, CMD_IQ_ARM_ONLY, st, res, sizeof(res));
             break;
         }
+#endif
         case CMD_W32_BATCH: {
             uint32_t pairs = req->a0;
             if (pairs > 64u) pairs = 64u;
@@ -3825,6 +3827,7 @@ static void odji_sdr_task(void *arg)
             send_rsp(opened, CMD_SET_BW, 0u, &rb, 4u);
             break;
         }
+#if !defined(ENABLE_CP_OFFLOAD) || defined(TARGET_G3_1400)
         case CMD_SCAN_CH: {
             /* Dual-purpose fast on-die RF probe:
              *  - a0 != 0: channel scan -> tune nf=a0, capture 0x0c (ANT2+ANT3), return [cur,lock,nsamp,st,rms2,pk2,rms3,pk3]
@@ -3910,6 +3913,7 @@ static void odji_sdr_task(void *arg)
             run_iq_stream_raw(opened, req->a0, req->a1, req->a2, req->a3);
             break;
         }
+#endif
         case CMD_RESTORE_DIGITAL: {
             restore_digital_stock();
             uint32_t ok = REG32(L1C_SCAN_BW);
