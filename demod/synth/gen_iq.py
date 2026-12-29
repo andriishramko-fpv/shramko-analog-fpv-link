@@ -476,6 +476,50 @@ def main(argv=None):
     ap.add_argument("--scan-period", type=float, default=0.5)
     ap.add_argument("--scan-low-db", type=float, default=12.0)
     a = ap.parse_args(argv)
+    # Check the numbers before generate(a) (issue #355). Bad numbers used to write a garbage file with only numpy
+    # warnings (--knee 0, --level-a nan, --ppm nan, --start-line nan), loop or go dead (--scan --scan-period 0), be
+    # silently ignored (--holes -1, --clicks -4), or stop deep inside generate() with a long traceback (--rx-bw 0,
+    # --rx-bw -5, --hole-min 9000 --hole-max 100, --seed -1). Each is now one line naming the option, exit code 2,
+    # and no file is written. A recording made with good numbers is byte for byte unchanged.
+    def bad(name, v, rule):
+        ap.error(f"{name}: expected {rule}, got {v!r}")
+
+    def finite(name, v):
+        if not math.isfinite(v):
+            bad(name, v, "a finite number")
+
+    def positive(name, v):
+        finite(name, v)
+        if v <= 0:
+            bad(name, v, "a number greater than 0")
+
+    def nonneg(name, v):
+        finite(name, v)
+        if v < 0:
+            bad(name, v, "a number that is not negative")
+
+    positive("--knee", a.knee)
+    positive("--ov-compress", a.ov_compress)
+    positive("--rx-bw", a.rx_bw)
+    positive("--scan-period", a.scan_period)
+    nonneg("--level-a", a.level_a)
+    nonneg("--level-b", a.level_b)
+    nonneg("--clicks", a.clicks)
+    nonneg("--fades", a.fades)
+    nonneg("--holes", a.holes)
+    nonneg("--seed", a.seed)
+    if a.start_line is not None:
+        finite("--start-line", a.start_line)
+    for _name in ("ppm", "cn_a", "cn_b", "iq_amp_a", "iq_phase_a", "iq_amp_b", "iq_phase_b",
+                  "ov_phase", "ov_phase_slope", "ov_cn", "ov_cn_slope", "fade_depth", "scan_low_db"):
+        finite("--" + _name.replace("_", "-"), getattr(a, _name))
+    if a.hole_min < 1:
+        bad("--hole-min", a.hole_min, "a number of samples at least 1")
+    if a.hole_min > a.hole_max:
+        bad("--hole-min", a.hole_min, f"a number not above --hole-max ({a.hole_max})")
+    _out_dir = os.path.dirname(os.path.abspath(a.out))
+    if not os.path.isdir(_out_dir):
+        ap.error(f"the folder of the output file does not exist: {_out_dir}")
     data, tr = generate(a)
     # explicit little endian, whatever the host byte order is (the int16 format documented in demod/data/README.md)
     data.astype("<i2").tofile(a.out)
