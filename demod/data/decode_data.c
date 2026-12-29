@@ -27,9 +27,29 @@ int main(int argc, char **argv)
     if (argc < 4) { fprintf(stderr, "usage: %s out.pgm file.iq single|pair ...\n", argv[0]); return 1; }
     cvbs_snap_init(&g_st);
     const char *ln = getenv("LANE");
-    uint32_t lane = !ln ? 0u : (ln[0] == 'm' ? CVBS_SNAP_LANE_MRC : ln[0] == 'd' ? CVBS_SNAP_LANE_DIV : (uint32_t)atoi(ln));
+    uint32_t lane = 0u;
+    if (ln) {
+        if (ln[0] == 'm') lane = CVBS_SNAP_LANE_MRC;
+        else if (ln[0] == 'd') lane = CVBS_SNAP_LANE_DIV;
+        else {
+            int lane_num = atoi(ln);
+            if (lane_num < 0 || lane_num > 1) {
+                fprintf(stderr, "error: LANE must be 0, 1, mrc, or div, got '%s'\n", ln);
+                return 1;
+            }
+            lane = (uint32_t)lane_num;
+        }
+    }
     uint32_t fs_hint = getenv("FS_AUTO") ? 0u : 15360000u;
+    if ((argc - 2) % 2 != 0) {
+        fprintf(stderr, "error: arguments must come in pairs (file.iq single|pair)\n");
+        return 1;
+    }
     for (int a = 2; a + 1 < argc; a += 2) {
+        if (strcmp(argv[a + 1], "single") != 0 && strcmp(argv[a + 1], "pair") != 0) {
+            fprintf(stderr, "error: recording type must be 'single' or 'pair', got '%s'\n", argv[a + 1]);
+            return 1;
+        }
         uint32_t stride = strcmp(argv[a + 1], "pair") == 0 ? 4u : 2u;
         FILE *f = fopen(argv[a], "rb");
         if (!f) { perror(argv[a]); return 1; }

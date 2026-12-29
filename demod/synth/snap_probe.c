@@ -31,9 +31,24 @@ static int16_t buf[CVBS_SNAP_MAX_N * 4];
 int main(int argc, char **argv)
 {
     if (argc < 3) { fprintf(stderr, "usage: %s file.iq single|pair [lane] [fs_hint] [pic_out.raw]\n", argv[0]); return 2; }
+    if (strcmp(argv[2], "single") != 0 && strcmp(argv[2], "pair") != 0) {
+        fprintf(stderr, "error: recording type must be 'single' or 'pair', got '%s'\n", argv[2]);
+        return 2;
+    }
     uint32_t stride = strcmp(argv[2], "pair") == 0 ? 4u : 2u;
     uint32_t lane = 0u;
-    if (argc > 3) lane = argv[3][0] == 'm' ? CVBS_SNAP_LANE_MRC : argv[3][0] == 'd' ? CVBS_SNAP_LANE_DIV : (uint32_t)atoi(argv[3]);
+    if (argc > 3) {
+        if (argv[3][0] == 'm') lane = CVBS_SNAP_LANE_MRC;
+        else if (argv[3][0] == 'd') lane = CVBS_SNAP_LANE_DIV;
+        else {
+            int lane_num = atoi(argv[3]);
+            if (lane_num < 0 || lane_num > 1) {
+                fprintf(stderr, "error: lane must be 0, 1, mrc, or div, got '%s'\n", argv[3]);
+                return 2;
+            }
+            lane = (uint32_t)lane_num;
+        }
+    }
     uint32_t fs_hint = argc > 4 ? (uint32_t)strtoul(argv[4], 0, 10) : 0u;
     FILE *f = fopen(argv[1], "rb");
     if (!f) { perror(argv[1]); return 2; }
