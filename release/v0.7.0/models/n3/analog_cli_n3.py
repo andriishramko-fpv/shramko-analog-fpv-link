@@ -286,14 +286,15 @@ def norm_fw(fw):
 
 
 def read_firmware(adb, serial):
-    """The N3 firmware string from getprop: a [*version*]: [NN.NN.NNNN] line (same scan as Goggles Link's N3
-    report). Returns the NN.NN.NNNN string or '' when none is found."""
+    """The N3 firmware string from getprop: a [*version*]: [NN.NN.NNNN] or [NN.NN.NN.NN] line (same scan as Goggles
+    Link's N3 report; the N3 itself spells its firmware 01.00.09.00 in dji.prop.external_version). Returns the
+    version string or '' when none is found."""
     rc, out, _ = sh(adb, serial, 'getprop')
     if rc != 0:
         return ''
     for ln in out.splitlines():
         m = re.match(r'\s*\[([^\]]*)\]:\s*\[([^\]]*)\]', ln)
-        if m and 'version' in m.group(1) and re.fullmatch(r'\d{2}\.\d{2}\.\d{4}', m.group(2).strip()):
+        if m and 'version' in m.group(1) and re.fullmatch(r'\d{2}\.\d{2}\.\d{2}\.?\d{2}', m.group(2).strip()):
             return m.group(2).strip()
     return ''
 
@@ -625,9 +626,14 @@ def main(argv=None):
         result['model'] = pb or pd or PRODUCT_BUILD
         fw = read_firmware(a.adb, serial)
         result['firmware'] = fw or None
-        if a.expect_incremental and norm_fw(fw) != norm_fw(a.expect_incremental):
-            raise Refused('the goggles firmware is %s, not the expected build %s: nothing was changed'
-                          % (fw or '?', a.expect_incremental), code='wrong_device')
+        if a.expect_incremental:
+            # --expect-incremental is the build number, ro.build.version.incremental - a property of its own, not
+            # the firmware string read above. The package dispatcher checks it exactly this way (analog_cli.py).
+            rc_inc, inc_out, _ = sh(a.adb, serial, 'getprop ro.build.version.incremental')
+            inc = inc_out.strip() if rc_inc == 0 else ''
+            if inc != a.expect_incremental:
+                raise Refused('the goggles have firmware build %s, not the expected %s: nothing was changed'
+                              % (inc or '?', a.expect_incremental), code='wrong_device')
         if norm_fw(fw) != norm_fw(FIRMWARE_WANT):
             raise Refused('the N3 firmware is %s, but the experimental N3 work is only for %s: nothing was changed'
                           % (fw or 'unknown', FIRMWARE_WANT), reason='wrong_firmware')
