@@ -39,6 +39,7 @@ typedef unsigned long      size_t;
 #include "../mods/mods/sdr-view/sdr_shm3.h"
 #include "../mods/analg3n_version.h"
 #include "s2_dsp_offload.h"
+#include "n3_rt_sig.h"        /* signal 37 of the kernel's real-time monitor */
 
 /* Provenance: standard ELF note (survives strip; visible in readelf -n / strings) + SCCS ident */
 static const struct {
@@ -257,15 +258,22 @@ static inline s64 sc6(u64 nr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5)
 static s64 sys_open(const char *p, int f, int m) { return sc6(SYS_openat, (u64)AT_FDCWD, (u64)p, (u64)f, (u64)m, 0, 0); }
 static s64 sys_close(int fd) { return sc6(SYS_close, (u64)fd, 0, 0, 0, 0, 0); }
 static s64 sys_lseek(int fd, s64 off, int whence) { return sc6(SYS_lseek, (u64)fd, (u64)off, (u64)whence, 0, 0, 0); }
-static s64 sys_read(int fd, void *b, size_t n) { return sc6(SYS_read, (u64)fd, (u64)b, (u64)n, 0, 0, 0); }
+/* Reads, writes and sleeps go on after a signal of the kernel's monitor (n3_rt_sig.h). */
+static s64 sys_read(int fd, void *b, size_t n) { return N3_RETRY_EINTR(sc6(SYS_read, (u64)fd, (u64)b, (u64)n, 0, 0, 0)); }
 #include "sdr_command_reader.h"
-static s64 sys_write(int fd, const void *b, size_t n) { return sc6(SYS_write, (u64)fd, (u64)b, (u64)n, 0, 0, 0); }
+static s64 sys_write(int fd, const void *b, size_t n) { return N3_RETRY_EINTR(sc6(SYS_write, (u64)fd, (u64)b, (u64)n, 0, 0, 0)); }
 static s64 sys_ioctl(int fd, u64 req, void *a) { return sc6(SYS_ioctl, (u64)fd, req, (u64)a, 0, 0, 0); }
 static s64 sys_getdents64(int fd, void *b, size_t n) { return sc6(SYS_getdents64, (u64)fd, (u64)b, (u64)n, 0, 0, 0); }
 static s64 sys_rename(const char *o, const char *n) { return sc6(SYS_renameat, (u64)AT_FDCWD, (u64)o, (u64)AT_FDCWD, (u64)n, 0, 0); }
 static s64 sys_unlink(const char *p) { return sc6(SYS_unlinkat, (u64)AT_FDCWD, (u64)p, 0, 0, 0, 0); }
 static s64 sys_mkdir(const char *p, int m) { return sc6(SYS_mkdirat, (u64)AT_FDCWD, (u64)p, (u64)m, 0, 0, 0); }
 static s64 sys_ftruncate(int fd, u64 len) { return sc6(SYS_ftruncate, (u64)fd, len, 0, 0, 0, 0); }
+/* The next finished URB; waits for it. A signal ends the wait without one (n3_rt_sig.h). */
+static s64 sys_reap_urb(int fd, void *urb) { return N3_RETRY_EINTR(sys_ioctl(fd, USBDEVFS_REAPURB, urb)); }
+static long long set_rt_action(int sig, const n3_k_sigaction *act)
+{
+    return sc6(SYS_rt_sigaction, (u64)sig, (u64)act, 0, N3_SIGSET_SIZE, 0, 0);
+}
 static void *sys_mmap(void *addr, size_t len, int prot, int flags, int fd, u64 off)
 {
     s64 r = sc6(SYS_mmap, (u64)addr, (u64)len, (u64)prot, (u64)flags, (u64)fd, off);
@@ -278,7 +286,7 @@ static void sleep_ms(u32 ms)
     struct timespec ts;
     ts.tv_sec  = (s64)(ms / 1000u);
     ts.tv_nsec = (s64)((ms % 1000u) * 1000000u);
-    sc6(SYS_nanosleep, (u64)&ts, 0, 0, 0, 0, 0);
+    (void)N3_RETRY_EINTR(sc6(SYS_nanosleep, (u64)&ts, (u64)&ts, 0, 0, 0, 0));   /* ts: what is left */
 }
 
 static u64 now_us(void)
@@ -664,7 +672,7 @@ static int bulk_read_exact(int fd, u8 *dst, u32 total, u32 timeout_ms)
                 for (u32 i = 0u; i < ASYNC_URB_N; i++) sys_ioctl(fd, USBDEVFS_DISCARDURB, &g_async_urbs[i]);
                 while (queued > 0u) {
                     struct usbdevfs_urb *reaped = NULL;
-                    if (sys_ioctl(fd, USBDEVFS_REAPURB, &reaped) < 0) break;
+                    if (sys_reap_urb(fd, &reaped) < 0) break;
                     if (spec_urb_reaped(reaped)) continue;
                     queued--;
                 }
@@ -1734,12 +1742,33 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     sc6(SYS_futex, (u64)&g_aux_seq, (u64)FUTEX_WAKE_PRIVATE, 1u, 0, 0, 0);
 }
 
+/* The monitor's signals: a short [perf] line of its own, with the first pass, once a minute, and at once when a
+ * signal has come. aux_worker_main only. The donor's line also carries the USB thread's share of Core 0's 950 ms;
+ * this lineage has no g_usb_cpu_us accounting, so it carries the signal counts only. */
+static void log_rt_line(u64 now)
+{
+    static u64 at_us;
+    static u32 said, said37;
+    const u32 sigs = __atomic_load_n(&g_rt_sigs, __ATOMIC_RELAXED), s37 = __atomic_load_n(&g_sig37, __ATOMIC_RELAXED);
+    if (at_us && sigs == said && now - at_us < 60000000ULL) return;
+    char m[160], *mp = m;
+    mp = buf_str(mp, "[perf] sig37="); mp = buf_u64(mp, (u64)s37);
+    mp = buf_str(mp, " rtsig=");       mp = buf_u64(mp, (u64)sigs);
+    if (s37 != said37) mp = buf_str(mp, " (a core reached the kernel's real-time limit)");
+    *mp++ = '\n';
+    sys_write(1, m, (size_t)(mp - m));
+    at_us = now;
+    said = sigs;
+    said37 = s37;
+}
+
 static void aux_worker_main(void)
 {
     sc6(SYS_setpriority, 0, 0, (u64)(s64)4, 0, 0, 0); /* background: never preempt USB3/demod */
     u32 seen = 0u;
     for (;;) {
         u32 seq = __atomic_load_n(&g_aux_seq, __ATOMIC_ACQUIRE);
+        log_rt_line(now_us());
         if (seq != seen || __atomic_exchange_n(&g_aux_pending, 0u, __ATOMIC_ACQ_REL)) {
             seen = seq;
             __atomic_store_n(&g_aux_pending, 0u, __ATOMIC_RELAXED);
@@ -3434,7 +3463,7 @@ static void spec_reap_out(int fd)
     sys_ioctl(fd, USBDEVFS_DISCARDURB, &g_spec_urb);
     while (g_spec_urb_live) {
         struct usbdevfs_urb *u = NULL;
-        if (sys_ioctl(fd, USBDEVFS_REAPURB, &u) < 0) { g_spec_urb_live = 0; break; }
+        if (sys_reap_urb(fd, &u) < 0) { g_spec_urb_live = 0; break; }
         spec_urb_reaped(u);
     }
 }
@@ -3536,7 +3565,7 @@ static int bulk_read_stream_to_ring(int fd, u32 total, u32 timeout_ms, const str
                 for (u32 i = 0u; i < ASYNC_URB_N; i++) sys_ioctl(fd, USBDEVFS_DISCARDURB, &g_async_urbs[i]);
                 while (queued > 0u) {
                     struct usbdevfs_urb *reaped = NULL;
-                    if (sys_ioctl(fd, USBDEVFS_REAPURB, &reaped) < 0) break;
+                    if (sys_reap_urb(fd, &reaped) < 0) break;
                     if (spec_urb_reaped(reaped)) continue;
                     queued--;
                 }
@@ -4694,6 +4723,8 @@ static void dvr_worker_main(void)
 /* ---- Main entry point ---- */
 int c_main(int argc, char **argv)
 {
+    /* First of all, before any thread: signal 37 would end the receiver in flight (issue 81). */
+    if (n3_rt_sig_install(set_rt_action)) err_str("[sdr] no handler for the kernel's real-time signals\n");
     sys_mkdir(ODJI_DIR, 0777);
     load_saved_scan_results();
 
