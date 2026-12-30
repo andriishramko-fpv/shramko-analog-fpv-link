@@ -744,28 +744,42 @@ static void g3_rfic_apply_live_spi(uint32_t r21, uint32_t r25, uint32_t rfic_mas
     }
 }
 
-static void g3_rfic_save_lut_once(void)
+/* Puts r25 into every step of the gain row in use, or DJI's own values back with RFIC_ROW_STOCK. No row yet: nothing. */
+#define RFIC_ROW_STOCK 0xffu
+static __attribute__((noinline)) void g3_rfic_row_write(uint32_t r25)
 {
-    if (g_rfic_lut_saved) return;
-    /* L1C DTCM pointer at 0x7126c0e0 points to DJI's 17-word 5.8 GHz RX gain LUT in SHARERAM
-     * (0x73002e34: 0x16, 0x15, 0x14, ..., 0x06). Patching this LUT makes L1C's own periodic
-     * SPI sequencer drive our exact r25 gain across CH0 (RX0/RX1) & CH1 (ANT2/ANT3) with ZERO reverts! */
-    uint32_t lut = REG32(0x7126c0e0u);
-    if (lut < 0x73000000u || lut > 0x73017f00u || (lut & 3u) != 0u) {
-        lut = 0x73002e34u;
+    if (!g_rfic_lut_addr) return;
+    for (uint32_t i = 0u; i < G3_RFIC_LUT_LEN; i++) {
+        REG32(g_rfic_lut_addr + i * 4u) = r25 == RFIC_ROW_STOCK ? g_rfic_lut_orig[i] : r25;
     }
-    if (REG32(lut + 0u) == 0x16u && REG32(lut + 4u) == 0x15u && REG32(lut + 8u) == 0x14u) {
-        g_rfic_lut_addr = lut;
-        for (uint32_t i = 0u; i < G3_RFIC_LUT_LEN; i++) {
-            g_rfic_lut_orig[i] = REG32(lut + i * 4u);
-        }
-        g_rfic_lut_saved = 1;
-    }
+}
+
+/* L1C's DTCM word RFIC_LUT_PTR points to the 17-word RX gain row of the channel in SHARERAM (0x16, 0x15, ..., 0x06), and
+ * L1C's own SPI refresh takes the gain from there: with our code in the row it holds our gain. The row changes with the
+ * channel (N3: 0x73002e34 at 5865 MHz, 0x73002c0c at 5220 MHz), so this follows the pointer, and the row left behind
+ * gets DJI's values back. Returns 1 when it took a row. A row without the stock pattern is left alone.
+ * Ported from OpenN3Display v0.7.1 (g3_rfic_follow_lut); the G3-1400 pointer stays this hook's original 0x7126c0e0. */
+#ifdef TARGET_G3_1400
+#define RFIC_LUT_PTR     0x7126c0e0u
+#else
+#define RFIC_LUT_PTR     0x71273d84u   /* N3 (01.00.0900) verified DTCM pointer */
+#endif
+static __attribute__((noinline)) int g3_rfic_follow_lut(void)
+{
+    uint32_t lut = REG32(RFIC_LUT_PTR);
+    if (lut < 0x73000000u || lut > 0x73017f00u || (lut & 3u) != 0u) lut = 0x73002e34u;
+    if (lut == g_rfic_lut_addr ||
+        REG32(lut + 0u) != 0x16u || REG32(lut + 4u) != 0x15u || REG32(lut + 8u) != 0x14u) return 0;
+    g3_rfic_row_write(RFIC_ROW_STOCK);                /* the row left behind */
+    g_rfic_lut_addr = lut;
+    for (uint32_t i = 0u; i < G3_RFIC_LUT_LEN; i++) g_rfic_lut_orig[i] = REG32(lut + i * 4u);
+    g_rfic_lut_saved = 1;
+    return 1;
 }
 
 static uint32_t g3_set_rx_gain(uint32_t arg, uint32_t rfic_mask, uint32_t out_res[4])
 {
-    g3_rfic_save_lut_once();
+    (void)g3_rfic_follow_lut();
     g3_rfic_scan_templates_once();
     int restore = (arg == 0xffu) ? 1 : 0;
     uint32_t r21, r25;
@@ -787,11 +801,7 @@ static uint32_t g3_set_rx_gain(uint32_t arg, uint32_t rfic_mask, uint32_t out_re
     g_rfic_cur_r25 = r25;
 
     /* 1. Update DJI's SHARERAM 5.8 GHz RX gain LUT so L1C never reverts r25/r2d! */
-    if (g_rfic_lut_saved && g_rfic_lut_addr != 0u) {
-        for (uint32_t i = 0u; i < G3_RFIC_LUT_LEN; i++) {
-            REG32(g_rfic_lut_addr + i * 4u) = restore ? g_rfic_lut_orig[i] : r25;
-        }
-    }
+    g3_rfic_row_write(restore ? RFIC_ROW_STOCK : r25);
     /* Also update L1C DTCM live current-gain shadow words if valid (G3 addresses only) */
 #ifdef TARGET_G3_1400
     if (!restore) {
