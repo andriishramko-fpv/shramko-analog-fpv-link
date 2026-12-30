@@ -67,3 +67,52 @@ python -X utf8 -I tools/recon/integra_recon.py --menu-model "DJI Goggles Integra
 On Windows run it from PowerShell or Git Bash (not WSL, which does not see the USB device). Output goes to
 `recon-out/integra/` (git-ignored): `integra-recon-report.json` and `SHA256SUMS.txt` (the tool and the report).
 Read the report before you attach it to the issue.
+
+---
+
+# `rxdfe_desc_probe.py`: read-only RXDFE descriptor probe (issue #36)
+
+Answers the maintainer's "GOOD vs 2x bring-up" question on [issue #36](https://github.com/AndriiShramko/shramko-analog-fpv-link/issues/36)
+with evidence from a real device, without writing anything. It reads the RXDFE submit-ring descriptors over the
+volatile hook's `usb0bulk10` interface using `s2_usb3_ctl r32` (CMD_R32 — pure volatile reads).
+
+**It is read-only.** It only ever runs `s2_usb3_ctl ping` and `s2_usb3_ctl r32 ...`. There is deliberately no code
+path that issues a write (`w32`), a capture, a tune, or anything that changes device state.
+
+## What it reads
+
+- Per RXDFE channel `c` (0..3): the channel control block at DTCM `0x52041000 + c*0x1000` —
+  `+0xA4` ring_base pointer, `+0xB8` tick counter (non-zero ⇒ the chain is live), and `+0x1C` reported raw as
+  the candidate `[r6+0x1C]` ADC-clock register from old-Jerry's 01.00.1300 disassembly (valid only if `r6` is
+  the channel base). A live run across several bring-ups shows whether that word is constant (ADC clock fixed
+  per channel) or moves — the maintainer's open question on #36.
+- The descriptor ring at `ring_base` (L1C DTCM `0x712xxxxx`): each descriptor is `0xA0` (160) bytes. For every
+  descriptor it records the three fields the maintainer asked about — `+0x18` decimation mask, `+0x80` resampler
+  step, `+0x8C` output cadence — as raw 32-bit words. Interpretation is left to the reader.
+
+## Prerequisites
+
+1. The volatile AP hook (`s2_ap_hook`) loaded, so `usb0bulk10` (`2ca3:1020` iface 10) is served.
+2. `s2_usb3_ctl` on the device (default `/data/local/tmp/s2_usb3_ctl`; override with `--ctl`).
+3. The SDR daemon must NOT be running — it holds the same `usb0bulk10` interface. Stop it first
+   (`adb shell pkill -f s2_sdr_daemon`), otherwise the open fails.
+4. Temporary root + `adb` (as for `goggles_recon.py`).
+
+## Run
+
+```bash
+# see exactly what it would do, run nothing:
+python -X utf8 -I tools/recon/rxdfe_desc_probe.py --dry-run
+
+# snapshot in the known-good state, then in the 2x bring-up state:
+python -X utf8 -I tools/recon/rxdfe_desc_probe.py --serial <ADB_SERIAL> --label good --out rxdfe-good
+python -X utf8 -I tools/recon/rxdfe_desc_probe.py --serial <ADB_SERIAL> --label 2x   --out rxdfe-2x
+
+# then diff the two reports:
+diff rxdfe-good/rxdfe-desc-report.txt rxdfe-2x/rxdfe-desc-report.txt
+```
+
+It refuses to run unless the device reports model `e3t_zv300` (N3) or `e3t_zv902` (Goggles 3)
+(`--force-model` overrides, for your own other unit). Output goes to the `--out` folder (keep it out of git):
+`rxdfe-desc-report.json` and `rxdfe-desc-report.txt`. Review the report and strip the serial before attaching it
+to an issue.
