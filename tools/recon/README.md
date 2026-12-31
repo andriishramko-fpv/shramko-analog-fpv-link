@@ -82,10 +82,14 @@ path that issues a write (`w32`), a capture, a tune, or anything that changes de
 ## What it reads
 
 - Per RXDFE channel `c` (0..3): the channel control block at DTCM `0x52041000 + c*0x1000` —
-  `+0xA4` ring_base pointer, `+0xB8` tick counter (non-zero ⇒ the chain is live), and `+0x1C` reported raw as
-  the candidate `[r6+0x1C]` ADC-clock register from old-Jerry's 01.00.1300 disassembly (valid only if `r6` is
-  the channel base). A live run across several bring-ups shows whether that word is constant (ADC clock fixed
-  per channel) or moves — the maintainer's open question on #36.
+  `+0xA4` ring_base pointer, `+0xB8` tick counter (non-zero ⇒ the chain is live), and `+0x1C` reported raw as a
+  liveness cross-check. **`+0x1C` is NOT the ADC clock:** old-Jerry's 31.12 follow-up on #36 (G3 01.00.1300
+  `l1c_bllk` disassembly + a live Probe-8 capture) shows hardware `0x5204101C` is a live counter/accumulator
+  paired with `+0x18` that moves on its own between reads. The real `adc_clk_hz` is `[r6+0x1C]` in the L1C DTCM
+  *software* channel-config struct (0xA8 B/entry; three discrete tiers — 247 / 123.5 / 61.75 MHz — set by
+  `l1c_bllk 0x352a4..0x352ae` via helper `0x3573c(mode)`); that is software state at an L1C-dependent address,
+  which this probe does not read. The 1x-vs-2x latch question is answered by the descriptor fields below, not
+  by `+0x1C`.
 - The descriptor ring at `ring_base` (L1C DTCM `0x712xxxxx`): each descriptor is `0xA0` (160) bytes. For every
   descriptor it records the three fields the maintainer asked about — `+0x18` decimation mask, `+0x80` resampler
   step, `+0x8C` output cadence — as raw 32-bit words. Interpretation is left to the reader.

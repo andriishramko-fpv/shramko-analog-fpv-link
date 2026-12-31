@@ -11,6 +11,12 @@ WHAT IT READS (all via `s2_usb3_ctl r32`, i.e. CMD_R32 — pure volatile reads, 
   * Per RXDFE channel c (0..3): the channel control block at DTCM `0x52041000 + c*0x1000`.
       - `+0xA4`  ring_base pointer (where the descriptor ring lives, L1C DTCM `0x712xxxxx`)
       - `+0xB8`  tick counter (non-zero => the chain is live)
+      - `+0x1C`  a LIVE counter/accumulator paired with `+0x18` (old-Jerry 31.12, G3 01.00.1300
+                 l1c_bllk disasm + live Probe-8 capture). It moves on its own between reads, so it
+                 is reported raw as a liveness cross-check only — it is NOT the ADC clock. The real
+                 adc_clk_hz is `[r6+0x1C]` in the L1C DTCM *software* channel-config struct
+                 (0xA8 B/entry; three discrete tiers 247/123.5/61.75 MHz), which this probe does not
+                 read (software state at an L1C-dependent address).
   * The descriptor ring at ring_base: each descriptor is 0xA0 (160) bytes. For every descriptor
     the probe records the three fields the maintainer asked about:
       - `+0x18`  decimation mask
@@ -58,9 +64,16 @@ RXDFE_CH_STRIDE = 0x1000
 RXDFE_NCH = 4                   # RXDFE0..RXDFE3
 OFF_RING_BASE = 0xA4            # ring_base pointer word inside the channel block
 OFF_TICK = 0xB8                 # tick counter word inside the channel block
-OFF_ADC_CLOCK = 0x1C            # candidate [r6+0x1C] ADC-clock register (old-Jerry 01.00.1300 disasm):
-                                # reported raw so a live run can show whether it is constant across
-                                # bring-ups (fixed per channel) or moves; valid only if r6 = channel base
+OFF_COUNTER_0x1C = 0x1C         # hardware 0x5204101C word. old-Jerry 31.12 (G3 01.00.1300 l1c_bllk
+                                # disasm): this is a LIVE counter/accumulator paired with +0x18 (live
+                                # Probe-8 capture: 0x52041018=0x00005FA6, 0x5204101C=0x00005E78) — it
+                                # moves on its own between reads, so it is NOT the ADC clock and must
+                                # not be diffed across bring-ups as one. The real adc_clk_hz is
+                                # [r6+0x1C] in the L1C DTCM *software* channel-config struct (0xA8 B/
+                                # entry; three discrete tiers 247/123.5/61.75 MHz set by l1c_bllk
+                                # 0x352a4..0x352ae via helper 0x3573c(mode)) — software state at an
+                                # L1C-dependent address, which this probe does not read. Reported raw
+                                # as a liveness cross-check only.
 CH_BLOCK_WORDS = 48             # read 0x00..0xBF of the block (covers +0x1C, +0xA4 and +0xB8)
 
 DESC_SIZE = 0xA0                # 160 bytes per descriptor
@@ -142,14 +155,16 @@ def probe_channel(runner, ch: int) -> dict:
     blk = read_block(runner, base, CH_BLOCK_WORDS)
     ring_base = blk.get(base + OFF_RING_BASE, 0)
     tick = blk.get(base + OFF_TICK, 0)
-    adc_clock = blk.get(base + OFF_ADC_CLOCK, 0)
+    counter_0x1c = blk.get(base + OFF_COUNTER_0x1C, 0)
     result = {
         "channel": ch,
         "block_base": f"{base:#010x}",
         "ring_base": f"{ring_base:#010x}",
         "tick": tick,
-        # Raw [channel_base+0x1C]; the candidate [r6+0x1C] ADC-clock register (see OFF_ADC_CLOCK).
-        "adc_clock_candidate": f"{adc_clock:#010x}",
+        # Raw hardware [channel_base+0x1C]: a live counter/accumulator paired with +0x18 (old-Jerry
+        # 31.12), NOT the ADC clock — moves between reads, liveness cross-check only (see the
+        # OFF_COUNTER_0x1C comment). The real adc_clk_hz lives in the L1C software cfg struct.
+        "counter_0x1C_raw": f"{counter_0x1c:#010x}",
         "ring_base_ok": bool(L1C_DTCM_LO <= ring_base <= L1C_DTCM_HI),
         "descriptors": [],
     }
@@ -192,7 +207,7 @@ def summarize(report: dict) -> str:
     for c in report["channels"]:
         state = "live" if c["tick"] else ("ring_base set, tick=0" if c["ring_base"] != "0x00000000" else "idle/empty")
         lines.append(f"  ch{c['channel']} @{c['block_base']}: ring_base={c['ring_base']} tick={c['tick']} "
-                     f"adc_clock(+0x1C)={c.get('adc_clock_candidate', '0x00000000')} ({state})")
+                     f"ctr0x1C={c.get('counter_0x1C_raw', '0x00000000')} ({state})")
         for d in c["descriptors"]:
             lines.append(
                 f"      desc[{d['index']:2d}] decim={d['decim_mask']} "

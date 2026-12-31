@@ -39,13 +39,13 @@ def _r32_lines(base, words):
     return "\n".join(lines) + "\n"
 
 
-def _fake_channel_words(ring_base, tick, desc_words, adc_clock=0):
+def _fake_channel_words(ring_base, tick, desc_words, counter_0x1C=0):
     """Build the {addr: word} map for one channel block + its descriptor ring."""
     words = {}
     base = probe.RXDFE_CH_BASE  # ch0 for the fake
     words[base + probe.OFF_RING_BASE] = ring_base
     words[base + probe.OFF_TICK] = tick
-    words[base + probe.OFF_ADC_CLOCK] = adc_clock
+    words[base + probe.OFF_COUNTER_0x1C] = counter_0x1C
     for addr, w in desc_words.items():
         words[addr] = w
     return words
@@ -88,9 +88,10 @@ def test_probe_channel_extracts_ring_base_and_tick():
     assert res["ring_base_ok"] is True
 
 
-def test_probe_channel_reports_adc_clock_candidate():
-    # The [channel_base+0x1C] word is reported raw as the candidate [r6+0x1C] ADC-clock register.
-    fake = _fake_channel_words(0x71213680, 5, {}, adc_clock=0x07530000)
+def test_probe_channel_reports_counter_0x1C_raw():
+    # The [channel_base+0x1C] word is a live counter/accumulator paired with +0x18 (old-Jerry 31.12),
+    # NOT the ADC clock; it is reported raw as a liveness cross-check only.
+    fake = _fake_channel_words(0x71213680, 5, {}, counter_0x1C=0x00005E78)
 
     def runner(r32_args):
         addr_s, count_s = r32_args.split()
@@ -101,7 +102,9 @@ def test_probe_channel_reports_adc_clock_candidate():
 
     runner.desc_count = 1
     res = probe.probe_channel(runner, 0)
-    assert res["adc_clock_candidate"] == "0x07530000"
+    assert res["counter_0x1C_raw"] == "0x00005e78"
+    # The mislabelled field must be gone: the probe no longer claims +0x1C is the ADC clock.
+    assert "adc_clock_candidate" not in res
 
 
 def test_probe_channel_marks_idle_when_ring_base_zero():
@@ -183,7 +186,7 @@ if __name__ == "__main__":
     test_parse_r32_output_maps_addresses_to_words()
     test_parse_r32_output_ignores_garbage_lines()
     test_probe_channel_extracts_ring_base_and_tick()
-    test_probe_channel_reports_adc_clock_candidate()
+    test_probe_channel_reports_counter_0x1C_raw()
     test_probe_channel_marks_idle_when_ring_base_zero()
     test_probe_channel_extracts_descriptor_fields()
     test_probe_channel_reads_multiple_descriptors()
